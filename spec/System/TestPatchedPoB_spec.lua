@@ -1,0 +1,59 @@
+-- Tests for the changes this patched version makes to Path of Building
+describe("TestPatchedPoB", function()
+	local itemsTab
+	before_each(function()
+		newBuild()
+		for _ = 1, 5000 do
+			if not main.uniqueDB.loading then
+				break
+			end
+			runCallback("OnFrame")
+		end
+		itemsTab = build.itemsTab
+	end)
+
+	local function hasSource(control, name)
+		for _, source in ipairs(control.list) do
+			if (type(source) == "table" and source.label or source) == name then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function implicitPopupHasVestigial(raw)
+		itemsTab:SetDisplayItem(new("Item"):Item(raw))
+		require("Modules.AddImplicitPopup").AddImplicitToDisplayItem(itemsTab, itemsTab.displayItem)
+		local result = hasSource(main.popups[1].controls.source, "Vestigial")
+		main:ClosePopup()
+		return result
+	end
+
+	it("only offers vestigial implicits on uniques that can drop anywhere", function()
+		assert.is_true(implicitPopupHasVestigial(main.uniqueDB.byTitle["maligaro's virtuosity"]:BuildRaw()))
+		assert.is_false(implicitPopupHasVestigial(main.uniqueDB.byTitle["shaper's touch"]:BuildRaw()))
+		assert.is_false(implicitPopupHasVestigial("Rarity: RARE\nX\nCrusader Gloves\n+79 to maximum Life"))
+	end)
+
+	it("corrupts rare items that are given a vestigial implicit", function()
+		itemsTab:SetDisplayItem(new("Item"):Item("Rarity: RARE\nX\nCrusader Gloves\n+79 to maximum Life"))
+		itemsTab:CorruptDisplayItem()
+		local controls = main.popups[1].controls
+		for index, source in ipairs(controls.source.list) do
+			if source == "Vestigial" then
+				controls.source:SetSel(index)
+			end
+		end
+		controls.implicit1:SetSel(2)
+		controls.save.onClick()
+		local item = new("Item"):Item(itemsTab.displayItem:BuildRaw())
+		assert.is_true(item.corrupted)
+		assert.is_true(item.vestigial)
+	end)
+
+	it("labels 3.30 content without changing its name", function()
+		local item = main.uniqueDB.byTitle["veil of flesh"]
+		assert.are.equals("(3.30) ", data.patch330.GetItemLabel(item))
+		assert.is_nil(item:BuildRaw():find("3.30", 1, true))
+	end)
+end)
