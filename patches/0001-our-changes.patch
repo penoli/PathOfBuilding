@@ -1,0 +1,1096 @@
+diff --git a/spec/System/TestPatchedPoB_spec.lua b/spec/System/TestPatchedPoB_spec.lua
+new file mode 100644
+index 0000000..f9878cb
+--- /dev/null
++++ b/spec/System/TestPatchedPoB_spec.lua
+@@ -0,0 +1,59 @@
++-- Tests for the changes this patched version makes to Path of Building
++describe("TestPatchedPoB", function()
++	local itemsTab
++	before_each(function()
++		newBuild()
++		for _ = 1, 5000 do
++			if not main.uniqueDB.loading then
++				break
++			end
++			runCallback("OnFrame")
++		end
++		itemsTab = build.itemsTab
++	end)
++
++	local function hasSource(control, name)
++		for _, source in ipairs(control.list) do
++			if (type(source) == "table" and source.label or source) == name then
++				return true
++			end
++		end
++		return false
++	end
++
++	local function implicitPopupHasVestigial(raw)
++		itemsTab:SetDisplayItem(new("Item"):Item(raw))
++		require("Modules.AddImplicitPopup").AddImplicitToDisplayItem(itemsTab, itemsTab.displayItem)
++		local result = hasSource(main.popups[1].controls.source, "Vestigial")
++		main:ClosePopup()
++		return result
++	end
++
++	it("only offers vestigial implicits on uniques that can drop anywhere", function()
++		assert.is_true(implicitPopupHasVestigial(main.uniqueDB.byTitle["maligaro's virtuosity"]:BuildRaw()))
++		assert.is_false(implicitPopupHasVestigial(main.uniqueDB.byTitle["shaper's touch"]:BuildRaw()))
++		assert.is_false(implicitPopupHasVestigial("Rarity: RARE\nX\nCrusader Gloves\n+79 to maximum Life"))
++	end)
++
++	it("corrupts rare items that are given a vestigial implicit", function()
++		itemsTab:SetDisplayItem(new("Item"):Item("Rarity: RARE\nX\nCrusader Gloves\n+79 to maximum Life"))
++		itemsTab:CorruptDisplayItem()
++		local controls = main.popups[1].controls
++		for index, source in ipairs(controls.source.list) do
++			if source == "Vestigial" then
++				controls.source:SetSel(index)
++			end
++		end
++		controls.implicit1:SetSel(2)
++		controls.save.onClick()
++		local item = new("Item"):Item(itemsTab.displayItem:BuildRaw())
++		assert.is_true(item.corrupted)
++		assert.is_true(item.vestigial)
++	end)
++
++	it("labels 3.30 content without changing its name", function()
++		local item = main.uniqueDB.byTitle["veil of flesh"]
++		assert.are.equals("(3.30) ", data.patch330.GetItemLabel(item))
++		assert.is_nil(item:BuildRaw():find("3.30", 1, true))
++	end)
++end)
+diff --git a/src/Classes/GemSelectControl.lua b/src/Classes/GemSelectControl.lua
+index 314ab86..437507f 100644
+--- a/src/Classes/GemSelectControl.lua
++++ b/src/Classes/GemSelectControl.lua
+@@ -567,7 +567,7 @@ function GemSelectClass:Draw(viewPort, noTooltip)
+ 					SetDrawColor(colorCodes.INTELLIGENCE)
+ 				end
+ 			end
+-			local gemText = gemData and gemData.name or "<No matches>"
++			local gemText = gemData and data.patch330.GetLabel(data.patch330.gems[gemData.name]) .. gemData.name or "<No matches>"
+ 			DrawString(0, y, "LEFT", height - 4, "VAR", gemText)
+ 			if gemData then
+ 				if gemData.grantedEffect.support and self.sortCache.canSupport[gemId] and self.sortCache.dpsColor[gemId] ~= "" then
+diff --git a/src/Classes/Item.lua b/src/Classes/Item.lua
+index 01c44c0..0ef4911 100644
+--- a/src/Classes/Item.lua
++++ b/src/Classes/Item.lua
+@@ -67,6 +67,92 @@ local function normaliseModLine(line)
+ 		:gsub("\n", " ")
+ end
+ 
++local modTagsByLine
++
++-- Most unique item data has no modifier tags, and neither do items copied without advanced
++-- descriptions, so look them up from the modifier data using the text of the line.
++-- If several modifiers share the same text then the most common set of tags is used.
++local function findModTags(line)
++	if not modTagsByLine then
++		local counts = { }
++		for _, mod in pairs(data.itemMods.Item) do
++			if mod.modTags and mod.modTags[1] then
++				local key = table.concat(mod.modTags, ",")
++				for _, modLine in ipairs(mod) do
++					local statLine = normaliseModLine(modLine)
++					counts[statLine] = counts[statLine] or { }
++					counts[statLine][key] = counts[statLine][key] or { count = 0, tags = mod.modTags }
++					counts[statLine][key].count = counts[statLine][key].count + 1
++				end
++			end
++		end
++		modTagsByLine = { }
++		for statLine, tagSets in pairs(counts) do
++			local best, bestKey
++			for key, tagSet in pairs(tagSets) do
++				if not best or tagSet.count > best.count or (tagSet.count == best.count and key < bestKey) then
++					best, bestKey = tagSet, key
++				end
++			end
++			modTagsByLine[statLine] = best.tags
++		end
++	end
++	return modTagsByLine[normaliseModLine(line)] or { }
++end
++
++local function modLineHasTags(modLine)
++	return modLine.modTags and modLine.modTags[1] ~= nil
++end
++
++-- Whether the values on the line already include the item's modifier magnitudes. This is the case for
++-- items which were imported or copied without advanced descriptions, as opposed to PoB's own item data
++local function modLineIsBaked(item, modLine)
++	if item.crafted then
++		return false
++	elseif not item.advancedCopy then
++		return true
++	end
++	return not (modLineHasTags(modLine) or item.rarity == "UNIQUE" or item.rarity == "RELIC"
++		or modLine.line:find("%(%-?%d+%.?%d*%-%-?%d+%.?%d*%)"))
++end
++
++-- Whether a modifier line is affected by a "#% increased Explicit ... Modifier magnitudes" modifier
++local function modMagnitudeApplies(modMagnitudeMod, modLine, modTags)
++	if modLine.unscalable then
++		return false
++	end
++	-- Modifiers that grant skills are not affected by modifier magnitude.
++	for _, parsedMod in ipairs(modLine.modList or { }) do
++		if parsedMod.name == "ExtraSkill" then
++			return false
++		end
++	end
++	if modLine.extra then
++		local line = modLine.line:lower()
++		if line:match("^grants level %d+ ") or line:match("^grants %D+$") then
++			return false
++		end
++	end
++	-- Create a fast lookup table for all provided tags
++	local tagLookup = {}
++	for _, curTag in ipairs(modTags or { }) do
++		tagLookup[curTag] = true
++	end
++	-- these aren't actual mod tags but do appear in mod magnitude mods
++	for _, lineFlag in ipairs({ "unveiled", "prefix", "suffix" }) do
++		if modLine[lineFlag] then
++			tagLookup[lineFlag] = true
++		end
++	end
++	for _, magnitudeTag in ipairs(modMagnitudeMod.tags) do
++		if not tagLookup[magnitudeTag] then
++			return false
++		end
++	end
++	local anyTags = modMagnitudeMod.anyTags
++	return not anyTags or tagLookup[anyTags[1]] or tagLookup[anyTags[2]] or false
++end
++
+ local uniqueModStatOrder
+ 
+ local function sortCraftedModLines(modLines)
+@@ -1426,39 +1512,11 @@ function ItemClass:ParseRaw(raw, rarity, highQuality)
+ 						if mod.variantList and (self:GetModLineVariantCount(mod) == 0) then
+ 							goto modMagnitudeContinue
+ 						end
+-						-- Modifiers that grant skills are not affected by modifier magnitude.
+-						local grantsSkill = false
+-						for _, parsedMod in ipairs(mod.modList) do
+-							if parsedMod.name == "ExtraSkill" then
+-								grantsSkill = true
+-								break
+-							end
+-						end
+-						if mod.extra and not grantsSkill then
+-							local line = mod.line:lower()
+-							grantsSkill = line:match("^grants level %d+ ") or line:match("^grants %D+$")
+-						end
+-						-- Create a fast lookup table for all provided tags
+-						local tagLookup = {}
+-						for _, curTag in ipairs(mod.modTags) do
+-							tagLookup[curTag] = true;
+-						end
+-						-- these aren't actual mod tags but do appear in mod magnitude mods
+-						for _, lineFlag in ipairs({ "unveiled", "prefix", "suffix" }) do
+-							if mod[lineFlag] then
+-								tagLookup[lineFlag] = true
+-							end
+-						end
+-						local match = true
+-						for _, magnitudeTag in ipairs(modMagnitudeMod.tags) do
+-							if not tagLookup[magnitudeTag] then
+-								match = false
+-							end
+-						end
+-						if modMagnitudeMod.anyTags and not (tagLookup[modMagnitudeMod.anyTags[1]] or tagLookup[modMagnitudeMod.anyTags[2]]) then
+-							match = false
++						local modTags = mod.modTags
++						if not modLineHasTags(mod) and not modLineIsBaked(self, mod) then
++							modTags = findModTags(mod.line)
+ 						end
+-						if match and not mod.unscalable and not grantsSkill then
++						if modMagnitudeApplies(modMagnitudeMod, mod, modTags) then
+ 							if modMagnitudeMod.multiplier then
+ 								mod.valueScalar = (mod.valueScalar or 1) * modMagnitudeMod.multiplier
+ 							else
+@@ -2080,6 +2138,162 @@ function ItemClass:BuildAndParseRaw()
+ 	self:ParseRaw(raw)
+ end
+ 
++local jewelleryTagsByLine
++
++-- Tags used by catalysts for a line of a rare or magic amulet, ring or belt, including whether it is a
++-- prefix or suffix. Modifiers which can roll on jewellery are preferred if several share the same text
++local function findJewelleryModTags(line)
++	if not jewelleryTagsByLine then
++		local counts = { }
++		for _, mod in pairs(data.itemMods.Item) do
++			if mod.type == "Prefix" or mod.type == "Suffix" then
++				local weight = 1
++				for index, key in ipairs(mod.weightKey) do
++					local slot = key:match("^%a+")
++					if (slot == "amulet" or slot == "ring" or slot == "belt") and mod.weightVal[index] > 0 then
++						weight = 1000
++						break
++					end
++				end
++				local tags = { mod.type:lower() }
++				for _, tag in ipairs(mod.modTags) do
++					t_insert(tags, tag)
++				end
++				local key = table.concat(tags, ",")
++				for _, modLine in ipairs(mod) do
++					local statLine = normaliseModLine(modLine)
++					counts[statLine] = counts[statLine] or { }
++					counts[statLine][key] = counts[statLine][key] or { count = 0, tags = tags }
++					counts[statLine][key].count = counts[statLine][key].count + weight
++				end
++			end
++		end
++		jewelleryTagsByLine = { }
++		for statLine, tagSets in pairs(counts) do
++			local best, bestKey
++			for key, tagSet in pairs(tagSets) do
++				if not best or tagSet.count > best.count or (tagSet.count == best.count and key < bestKey) then
++					best, bestKey = tagSet, key
++				end
++			end
++			jewelleryTagsByLine[statLine] = best.tags
++		end
++	end
++	return jewelleryTagsByLine[normaliseModLine(line)]
++end
++
++-- Scaling from the item's catalyst which is already included in the values of a baked line
++local function getBakedCatalystScalar(item, modLine, isImplicit)
++	if modLineHasTags(modLine) or not (item.catalyst and item.catalyst > 0) then
++		-- lines with tags are scaled when the item is parsed
++		return 1
++	end
++	local modTags
++	if item.rarity == "UNIQUE" or item.rarity == "RELIC" then
++		local uniqueItem = item.title and main.uniqueDB and main.uniqueDB.byTitle[item.title:lower()]
++		if uniqueItem then
++			local statLine = normaliseModLine(modLine.line)
++			for _, uniqueLine in ipairs(isImplicit and uniqueItem.implicitModLines or uniqueItem.explicitModLines) do
++				if normaliseModLine(uniqueLine.line) == statLine then
++					modTags = uniqueLine.modTags or { }
++					break
++				end
++			end
++		end
++	elseif not isImplicit then
++		modTags = findJewelleryModTags(modLine.line)
++	end
++	return getCatalystScalar(item.catalyst, { modTags = modTags or findModTags(modLine.line), unscalable = modLine.unscalable }, item.catalystQuality)
++end
++
++-- Affix lines of items crafted in older versions were saved without tags, with the catalyst already applied
++local function isOldCraftedLine(item, modLine)
++	return item.crafted and not (modLineHasTags(modLine) or modLine.prefix or modLine.suffix or modLine.crafted or modLine.custom)
++end
++
++-- Total scaling of an explicit line from the item's catalyst and modifier magnitudes
++local function getExplicitMagnitudeScalar(item, modLine, modTags)
++	local scalar = getBakedCatalystScalar(item, modLine)
++	for _, modMagnitudeMod in ipairs(item.modMagnitudeMods) do
++		if (not modMagnitudeMod.modType or modMagnitudeMod.modType == "explicit") and modMagnitudeApplies(modMagnitudeMod, modLine, modTags) then
++			if modMagnitudeMod.multiplier then
++				scalar = scalar * modMagnitudeMod.multiplier
++			else
++				scalar = scalar + modMagnitudeMod.quality / 100
++			end
++		end
++	end
++	return scalar
++end
++
++-- Find the unscaled version of a line which has had a modifier magnitude scalar applied to it
++local function removeMagnitudeScalar(line, scalar)
++	local fallback = itemLib.applyRange(line, 1, 1 / scalar, 1)
++	-- values are rounded down when scaled, so the inverse has to be nudged up to find the original
++	local values = { }
++	for value in line:gmatch("%d+%.?%d*") do
++		t_insert(values, value)
++	end
++	-- each number on the line is rounded separately, so they may be found at different steps
++	local found = { }
++	for step = 0, m_max(200, math.ceil((scalar - 1) * 1000) + 10) do
++		local unscaled = itemLib.applyRange(line, 1, (1 + step * 0.001) / scalar + 0.000001, 1)
++		local rescaled = itemLib.applyRange(unscaled, 1, scalar, 1)
++		if rescaled == line then
++			return unscaled
++		end
++		local unscaledValues = { }
++		for value in unscaled:gmatch("%d+%.?%d*") do
++			t_insert(unscaledValues, value)
++		end
++		local index = 0
++		for value in rescaled:gmatch("%d+%.?%d*") do
++			index = index + 1
++			if not found[index] and value == values[index] then
++				found[index] = unscaledValues[index]
++			end
++		end
++	end
++	local index = 0
++	local combined = line:gsub("%d+%.?%d*", function()
++		index = index + 1
++		return found[index]
++	end)
++	return itemLib.applyRange(combined, 1, scalar, 1) == line and combined or fallback
++end
++
++-- Rebuild the item after its enchantments, crucible modifiers or catalyst were changed. Values which already
++-- include the scaling of the original item are updated to match the new scaling
++function ItemClass:BuildAndParseRawFrom(originalItem)
++	self:BuildAndParseRaw()
++	local changed = false
++	local function rescaleLine(modLine, oldScalar, newScalar)
++		if oldScalar > 0 and math.abs(oldScalar - newScalar) > 0.0001 then
++			local line = oldScalar == 1 and modLine.line or removeMagnitudeScalar(modLine.line, oldScalar)
++			modLine.line = newScalar == 1 and line or itemLib.applyRange(line, 1, newScalar, 1)
++			changed = true
++		end
++	end
++	for index, originalLine in ipairs(originalItem.implicitModLines) do
++		local modLine = self.implicitModLines[index]
++		if modLine and modLine.line == originalLine.line and modLineIsBaked(originalItem, originalLine) and modLineIsBaked(self, modLine) then
++			rescaleLine(modLine, getBakedCatalystScalar(originalItem, originalLine, true), getBakedCatalystScalar(self, modLine, true))
++		end
++	end
++	for index, originalLine in ipairs(originalItem.explicitModLines) do
++		local modLine = self.explicitModLines[index]
++		if modLine and modLine.line == originalLine.line and modLineIsBaked(originalItem, originalLine) and modLineIsBaked(self, modLine) then
++			local modTags = modLineHasTags(modLine) and modLine.modTags or findModTags(modLine.line)
++			rescaleLine(modLine, getExplicitMagnitudeScalar(originalItem, originalLine, modTags), getExplicitMagnitudeScalar(self, modLine, modTags))
++		elseif modLine and modLine.line == originalLine.line and isOldCraftedLine(originalItem, originalLine) and isOldCraftedLine(self, modLine) then
++			rescaleLine(modLine, getBakedCatalystScalar(originalItem, originalLine), getBakedCatalystScalar(self, modLine))
++		end
++	end
++	if changed then
++		self:BuildAndParseRaw()
++	end
++end
++
+ -- Rebuild explicit modifiers using the item's affixes
+ function ItemClass:Craft()
+ 	-- Save off any crafted or custom mods so they can be re-added at the end
+diff --git a/src/Classes/ItemDBControl.lua b/src/Classes/ItemDBControl.lua
+index eb81940..00c09df 100644
+--- a/src/Classes/ItemDBControl.lua
++++ b/src/Classes/ItemDBControl.lua
+@@ -333,7 +333,7 @@ end
+ 
+ function ItemDBClass:GetRowValue(column, index, item)
+ 	if item and column == 1 then
+-		return colorCodes[item.rarity] .. item.name
++		return colorCodes[item.rarity] .. data.patch330.GetItemLabel(item) .. item.name
+ 	end
+ end
+ 
+diff --git a/src/Classes/ItemListControl.lua b/src/Classes/ItemListControl.lua
+index aff11b7..d79f9a1 100644
+--- a/src/Classes/ItemListControl.lua
++++ b/src/Classes/ItemListControl.lua
+@@ -262,7 +262,7 @@ function ItemListClass:GetRowValue(column, index, itemId)
+ 		else
+ 			used = "  ^9(Used in '" .. used .. "')"
+ 		end
+-		return colorCodes[item.rarity] .. item.name .. used
++		return colorCodes[item.rarity] .. data.patch330.GetItemLabel(item) .. item.name .. used
+ 	end
+ end
+ 
+diff --git a/src/Classes/ItemsTab.lua b/src/Classes/ItemsTab.lua
+index 4c40b33..37ba703 100644
+--- a/src/Classes/ItemsTab.lua
++++ b/src/Classes/ItemsTab.lua
+@@ -694,6 +694,7 @@ holding Shift will put it in the second.]])
+ 		{"Catalyst","Abrasive (Attack)","Accelerating (Speed)","Dextral (Suffix)","Fertile (Life & Mana)","Imbued (Caster)","Intrinsic (Attribute)","Noxious (Physical & Chaos Damage)",
+ 		 "Prismatic (Resistance)","Sinistral (Prefix)","Tempering (Defense)","Turbulent (Elemental)","Unstable (Critical)"},
+ 		function(index, value)
++			local originalItem = copyTable(self.displayItem, true)
+ 			self.displayItem.catalyst = index - 1
+ 			if index > 1 then
+ 				if not self.displayItem.catalystQuality then
+@@ -704,33 +705,28 @@ holding Shift will put it in the second.]])
+ 				self.displayItem.catalystQuality = nil
+ 				self.controls.displayItemCatalystQualityEdit:SetText(0)
+ 			end
++			-- The affixes are not re-crafted here, since that would replace the values of items saved with older modifier data
++			self.displayItem:BuildAndParseRawFrom(originalItem)
+ 			if self.displayItem.crafted then
+-				for i = 1, self.displayItem.affixLimit do
+-					-- Force affix selectors to update
+-					local drop = self.controls["displayItemAffix"..i]
+-					drop.selFunc(drop.selIndex, drop.list[drop.selIndex])
+-				end
++				self:UpdateAffixControls()
+ 			end
+-			self.displayItem:BuildAndParseRaw()
+ 			self:UpdateDisplayItemTooltip()
+ 		end)
+ 	self.controls.displayItemCatalyst.shown = function()
+-		return self.displayItem and (self.displayItem.crafted or self.displayItem.hasModTags) and (self.displayItem.base.type == "Amulet" or self.displayItem.base.type == "Ring" or self.displayItem.base.type == "Belt")
++		return self.displayItem and (self.displayItem.base.type == "Amulet" or self.displayItem.base.type == "Ring" or self.displayItem.base.type == "Belt")
+ 	end
+ 	self.controls.displayItemCatalystQualityEdit = new("EditControl"):EditControl({"LEFT",self.controls.displayItemCatalyst,"RIGHT"}, {2, 0, 60, 20}, nil, nil, "%D", 2, function(buf)
++		local originalItem = copyTable(self.displayItem, true)
+ 		self.displayItem.catalystQuality = tonumber(buf)
++		-- The affixes are not re-crafted here, since that would replace the values of items saved with older modifier data
++		self.displayItem:BuildAndParseRawFrom(originalItem)
+ 		if self.displayItem.crafted then
+-			for i = 1, self.displayItem.affixLimit do
+-				-- Force affix selectors to update
+-				local drop = self.controls["displayItemAffix"..i]
+-				drop.selFunc(drop.selIndex, drop.list[drop.selIndex])
+-			end
++			self:UpdateAffixControls()
+ 		end
+-		self.displayItem:BuildAndParseRaw()
+ 		self:UpdateDisplayItemTooltip()
+ 	end)
+ 	self.controls.displayItemCatalystQualityEdit.shown = function()
+-		return self.displayItem and (self.displayItem.crafted or self.displayItem.hasModTags) and self.displayItem.catalyst and self.displayItem.catalyst > 0
++		return self.displayItem and self.displayItem.catalyst and self.displayItem.catalyst > 0
+ 	end
+ 
+ 	-- Section: Cluster Jewel
+@@ -2040,6 +2036,7 @@ function ItemsTabClass:CopyAnointsAndEldritchImplicits(newItem, copyEldritchImpl
+ 		local currentItem = self.activeItemSet[newItemType].selItemId and self.items[self.activeItemSet[newItemType].selItemId]
+ 		-- if you don't have an equipped item that matches the type of the newItem, no need to do anything
+ 		if currentItem then
++			local originalItem = new("Item"):Item(newItem:BuildRaw())
+ 			-- if the new item is anointable and does not have an anoint and your current respective item does, apply that anoint to the new item
+ 			if isAnointable(newItem) and (#newItem.enchantModLines == 0 or overwrite) and self.activeItemSet[newItemType].selItemId > 0 then
+ 				local currentAnoint = currentItem.enchantModLines
+@@ -2070,7 +2067,7 @@ function ItemsTabClass:CopyAnointsAndEldritchImplicits(newItem, copyEldritchImpl
+ 				newItem.enchantModLines = currentItem.enchantModLines
+ 			end
+ 
+-			newItem:BuildAndParseRaw()
++			newItem:BuildAndParseRawFrom(originalItem)
+ 		end
+ 	end
+ end
+@@ -2590,11 +2587,13 @@ function ItemsTabClass:UpdateCustomControls()
+ 					self.controls["displayItemCustomModifierLabel"..i].label = modLine.crafted and " ^7Crafted:" or modLine.crucible and "^7Crucible:" or " ^7Custom:"
+ 					self.controls["displayItemCustomModifierRemove"..i].onClick = function()
+ 						if index > #item.explicitModLines then
++							local originalItem = new("Item"):Item(item:BuildRaw())
+ 							t_remove(item.crucibleModLines, index - #item.explicitModLines)
++							item:BuildAndParseRawFrom(originalItem)
+ 						else
+ 							t_remove(item.explicitModLines, index)
++							item:BuildAndParseRaw()
+ 						end
+-						item:BuildAndParseRaw()
+ 						local id = item.id
+ 						self:CreateDisplayItemFromRaw(item:BuildRaw())
+ 						self.displayItem.id = id
+@@ -2651,7 +2650,7 @@ function ItemsTabClass:AddModComparisonTooltip(tooltip, mod, replaceImplicits)
+ 		t_insert(targetLines, modLine)
+ 	end
+ 
+-	newItem:BuildAndParseRaw()
++	newItem:BuildAndParseRawFrom(self.displayItem)
+ 
+ 	local calcFunc = self.build.calcsTab:GetMiscCalculator()
+ 	local outputBase = calcFunc({ repSlotName = slotName, repItem = self.displayItem })
+@@ -3011,7 +3010,7 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
+ 				t_insert(item.enchantModLines, self.enchantSlot, { crafted = true, line = line })
+ 			end
+ 		end
+-		item:BuildAndParseRaw()
++		item:BuildAndParseRawFrom(self.displayItem)
+ 		return item
+ 	end
+ 	local function getSortValue(entry, stat, calcFunc, slotName, useFullDPS)
+@@ -3034,7 +3033,7 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
+ 			end
+ 			t_insert(item.enchantModLines, self.enchantSlot, { crafted = true, line = line })
+ 		end
+-		item:BuildAndParseRaw()
++		item:BuildAndParseRawFrom(self.displayItem)
+ 		local output = calcFunc({ repSlotName = slotName, repItem = item }, useFullDPS)
+ 		local value = data.powerStatList.GetFromOutput(output, sortStats[stat])
+ 		entry.sortValues[stat] = value
+@@ -3116,7 +3115,7 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
+ 	controls.enchantment = new("DropDownControl"):DropDownControl({"TOPLEFT",nil,"TOPLEFT"}, {100, 70, 495, 18}, enchantmentList)
+ 	controls.enchantment.tooltipFunc = function(tooltip, mode, index)
+ 		tooltip:Clear()
+-		self:AddItemTooltip(tooltip, enchantItem(index), self:GetComparisonSlotNameForItem(self.displayItem, true), true)
++		self:AddItemTooltip(tooltip, enchantItem(index), self:GetComparisonSlotNameForItem(self.displayItem, true))
+ 	end
+ 	controls.save = new("ButtonControl"):ButtonControl(nil, {-88, 100, 80, 20}, "Enchant", function()
+ 		self:SetDisplayItem(enchantItem())
+@@ -3312,7 +3311,21 @@ function ItemsTabClass:CorruptDisplayItem()
+ 		-- Glimpse of Chaos can transform into another helmet while retaining its special implicits.
+ 		table.insert(sourceList, isGlimpse and 1 or #sourceList + 1, "Glimpse of Chaos")
+ 	end
++	if self.displayItem.rarity == "RARE" and data.vestigialUniqueBaseTypes[self.displayItem.base.type] then
++		-- Vestigial uniques keep their implicit when they are corrupted into a rare item.
++		implicitList["Vestigial"] = addImplicit.GetVestigialMods(self.displayItem)
++		for index, entry in ipairs(implicitList["Vestigial"]) do
++			entry.defaultSortOrder = index
++		end
++		if implicitList["Vestigial"][1] then
++			t_insert(sourceList, "Vestigial")
++		end
++	end
+ 	local currentModType = sourceList[1]
++	-- an item can only have one vestigial implicit
++	local function getMaxImplicits()
++		return currentModType == "Vestigial" and 1 or itemMaxCorruptImplicits
++	end
+ 	-- the amount of controls created
+ 	local maxImplicitNum = 5
+ 	local function buildImplicitList(modType)
+@@ -3380,7 +3393,7 @@ function ItemsTabClass:CorruptDisplayItem()
+ 			for _, entry in ipairs(implicitList[modType]) do
+ 				local mod = entry.mod
+ 				if not selectedGroups[mod.group] or selectedGroups[mod.group].idx == i then
+-					t_insert(control.list, { label = table.concat(mod, "/"), mod = mod })
++					t_insert(control.list, { label = entry.label or table.concat(mod, "/"), mod = mod, uniqueTitle = entry.uniqueTitle })
+ 				end
+ 			end
+ 		end
+@@ -3403,7 +3416,9 @@ function ItemsTabClass:CorruptDisplayItem()
+ 		wipeTable(targetLines)
+ 		for _, modLine in ipairs(mod) do
+ 			modLine = (currentModType == "ScourgeUpside" and "{scourge}" or "") .. modLine
+-			if mod.modTags[1] then
++			if modType == "Vestigial" then
++				t_insert(targetLines, { line = modLine, modTags = mod.modTags, vestigial = true })
++			elseif mod.modTags[1] then
+ 				t_insert(targetLines, { line = "{tags:" .. table.concat(mod.modTags, ",") .. "}" .. modLine })
+ 			else
+ 				t_insert(targetLines, { line = modLine })
+@@ -3486,7 +3501,9 @@ function ItemsTabClass:CorruptDisplayItem()
+ 					local mod = control.list[control.selIndex].mod
+ 					for _, modLine in ipairs(mod) do
+ 						modLine = (currentModType == "ScourgeUpside" and "{scourge}" or "") .. modLine
+-						if mod.modTags[1] then
++						if currentModType == "Vestigial" then
++							t_insert(newImplicit, { line = modLine, modTags = mod.modTags, vestigial = true })
++						elseif mod.modTags[1] then
+ 							t_insert(newImplicit, { line = "{tags:" .. table.concat(mod.modTags, ",") .. "}" .. modLine })
+ 						else
+ 							t_insert(newImplicit, { line = modLine })
+@@ -3560,7 +3577,7 @@ function ItemsTabClass:CorruptDisplayItem()
+ 	end
+ 	controls.implicits = new("ButtonControl"):ButtonControl({ "TOPLEFT", nil, "TOPLEFT" }, { 5, 5, 80, 20 }, "Implicits",
+ 		function()
+-			local implicitNum = currentModType ~= "ScourgeUpside" and itemMaxCorruptImplicits or 4
++			local implicitNum = currentModType ~= "ScourgeUpside" and getMaxImplicits() or 4
+ 			local canChangeImplicits = currentModType ~= "Corrupted" or not self.displayItem.implicitsCannotBeChanged
+ 			setImplicitControlsShown(implicitNum, canChangeImplicits)
+ 			for _, i in ipairs(shownExplicits) do
+@@ -3615,8 +3632,8 @@ function ItemsTabClass:CorruptDisplayItem()
+ 			else
+ 				buildImplicitList(value)
+ 				currentModType = value
+-				setImplicitControlsShown(itemMaxCorruptImplicits, not self.displayItem.implicitsCannotBeChanged)
+-				main.popups[1].height = 103 + 20 * itemMaxCorruptImplicits
++				setImplicitControlsShown(getMaxImplicits(), not self.displayItem.implicitsCannotBeChanged)
++				main.popups[1].height = 103 + 20 * getMaxImplicits()
+ 			end
+ 			if controls.sort then
+ 				applySort(controls.sort.list[controls.sort.selIndex].stat)
+@@ -3644,6 +3661,9 @@ function ItemsTabClass:CorruptDisplayItem()
+ 				for _, line in ipairs(value.mod) do
+ 					tooltip:AddLine(16, "^7" .. line)
+ 				end
++				if value.uniqueTitle then
++					tooltip:AddLine(16, "^7Source: " .. colorCodes.UNIQUE .. value.uniqueTitle .. "^7")
++				end
+ 				self:AddModComparisonTooltip(tooltip, value.mod, true)
+ 			end
+ 		end
+@@ -3798,7 +3818,7 @@ function ItemsTabClass:AddCustomModifierToDisplayItem()
+ 			for i, craft in ipairs(self.build.data.masterMods) do
+ 				if craft.types[self.displayItem.type] and not excludeGroups[craft.group] then
+ 					t_insert(modList, {
+-						label = table.concat(craft, "/") .. " ^8(" .. craft.type .. ")",
++						label = data.patch330.GetLabel(data.patch330.craftGroups[craft.group]) .. table.concat(craft, "/") .. " ^8(" .. craft.type .. ")",
+ 						mod = craft,
+ 						type = "crafted",
+ 						affixType = craft.type,
+@@ -3819,7 +3839,7 @@ function ItemsTabClass:AddCustomModifierToDisplayItem()
+ 				local mod = self.displayItem.affixes[modId]
+ 				if mod then
+ 					t_insert(modList, {
+-						label = essence.name .. "   " .. "^8[" .. table.concat(mod, "/") .. "]" .. " (" .. mod.type .. ")",
++						label = data.patch330.GetLabel(data.patch330.essences[essence.name]) .. essence.name .. "   " .. "^8[" .. table.concat(mod, "/") .. "]" .. " (" .. mod.type .. ")",
+ 						mod = mod,
+ 						type = "custom",
+ 						essence = essence,
+@@ -4090,7 +4110,8 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+ 			end)
+ 		end
+ 	end
+-	local function addModifier()
++	-- if a node is given then its selected modifier is replaced with the given one
++	local function addModifier(replaceNode, replaceMod)
+ 		local item = new("Item"):Item(self.displayItem:BuildRaw())
+ 		item.id = self.displayItem.id
+ 		item.crucibleModLines = { }
+@@ -4101,6 +4122,9 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+ 			modList[4][controls.modSelectNode4.selIndex],
+ 			modList[5][controls.modSelectNode5.selIndex],
+ 		}
++		if replaceNode then
++			listMod[replaceNode] = replaceMod
++		end
+ 		for _, nodeMod in ipairs(listMod) do
+ 			if nodeMod ~= "None" then
+ 				for index, line in ipairs(nodeMod.mod) do
+@@ -4108,7 +4132,7 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+ 				end
+ 			end
+ 		end
+-		item:BuildAndParseRaw()
++		item:BuildAndParseRawFrom(self.displayItem)
+ 		return item
+ 	end
+ 	-- set up name map to know what modLines the item has as we build the mods out
+@@ -4116,6 +4140,71 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+ 		itemModMap[mod.line] = true
+ 	end
+ 	buildCrucibleMods()
++	local sortList, sortStats = buildModSortList()
++	for _, nodeList in ipairs(modList) do
++		for index, listMod in ipairs(nodeList) do
++			if listMod ~= "None" then
++				listMod.defaultSortOrder = index
++			end
++		end
++	end
++	local function sortNodeList(nodeId, stat)
++		local nodeList = modList[nodeId]
++		local control = controls["modSelectNode"..nodeId]
++		local selected = nodeList[control.selIndex]
++		table.sort(nodeList, function(a, b)
++			-- keep the empty option at the top
++			if a == "None" or b == "None" then
++				return a == "None" and b ~= "None"
++			end
++			if stat and a.sortValues[stat] ~= b.sortValues[stat] then
++				return a.sortValues[stat] > b.sortValues[stat]
++			end
++			return a.defaultSortOrder < b.defaultSortOrder
++		end)
++		control:UpdateSearch()
++		for index, listMod in ipairs(nodeList) do
++			if listMod == selected then
++				control.selIndex = index
++				break
++			end
++		end
++	end
++	local sortRoutine, sortProgress, sortNode
++	-- Calculates and sorts the options of one node.
++	-- There can be hundreds of them, so this is run as a coroutine to keep the UI responsive
++	local function calculateSort(nodeId, stat)
++		local slotName = self:GetComparisonSlotNameForItem(self.displayItem, true)
++		local calcFunc = self.build.calcsTab:GetMiscCalculator()
++		local useFullDPS = stat == "FullDPS"
++		-- values can be reused as long as the modifiers on the other nodes are the same
++		local cacheKey = tostring(useFullDPS)
++		for otherId, otherList in ipairs(modList) do
++			if otherId ~= nodeId then
++				local listMod = otherList[controls["modSelectNode"..otherId].selIndex]
++				cacheKey = cacheKey .. "|" .. (listMod == "None" and "None" or listMod.defaultOrder)
++			end
++		end
++		local nodeList = modList[nodeId]
++		local sliceStart = GetTime()
++		for index, listMod in ipairs(nodeList) do
++			if listMod ~= "None" and listMod.sortKey ~= cacheKey then
++				local output = calcFunc({ repSlotName = slotName, repItem = addModifier(nodeId, listMod) }, useFullDPS)
++				listMod.sortValues = { }
++				for sortStat, entry in pairs(sortStats) do
++					listMod.sortValues[sortStat] = data.powerStatList.GetFromOutput(output, entry)
++				end
++				listMod.sortKey = cacheKey
++			end
++			if GetTime() - sliceStart > 50 then
++				sortProgress = m_floor(index / #nodeList * 100)
++				coroutine.yield()
++				sliceStart = GetTime()
++			end
++		end
++		sortNodeList(nodeId, stat)
++		controls["modSelectNode"..nodeId]:ScrollSelIntoView()
++	end
+ 	local y = 45
+ 	for i = 1,5 do
+ 		controls["modSelectNode"..i.."Label"] = new("LabelControl"):LabelControl({"TOPRIGHT",nil,"TOPLEFT"}, {95, y, 0, 16}, "^7Node "..i..":")
+@@ -4126,11 +4215,55 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+ 				for _, line in ipairs(value.mod) do
+ 					tooltip:AddLine(16, "^7"..checkLineForAllocates(line, self.build.spec.nodes))
+ 				end
+-				self:AddModComparisonTooltip(tooltip, value.mod)
++				local slotName = self:GetComparisonSlotNameForItem(self.displayItem, true)
++				local calcFunc = self.build.calcsTab:GetMiscCalculator()
++				local outputBase = calcFunc({ repSlotName = slotName, repItem = addModifier() })
++				local outputNew = calcFunc({ repSlotName = slotName, repItem = addModifier(i, value) })
++				self.build:AddStatComparesToTooltip(tooltip, outputBase, outputNew, "\nSelecting this mod for node "..i.." will give: ")
+ 			end
+ 		end
+ 		y = y + 22
+ 	end
++	controls.sortLabel = new("LabelControl"):LabelControl({"TOPRIGHT",nil,"TOPLEFT"}, {95, 20, 0, 16}, "^7Sort by:")
++	controls.sort = new("DropDownControl"):DropDownControl({"TOPLEFT",nil,"TOPLEFT"}, {100, 20, 240, 18}, sortList, function(index, value)
++		-- calculating is left until a node's list is opened, so only that node has to be calculated
++		if not value.stat then
++			for nodeId = 1, 5 do
++				sortNodeList(nodeId)
++			end
++		end
++	end)
++	controls.sortStatus = new("LabelControl"):LabelControl({"TOPLEFT",nil,"TOPLEFT"}, {350, 20, 0, 16}, function()
++		return sortRoutine and "^7Sorting node "..sortNode.."... "..sortProgress.."%" or ""
++	end)
++	-- The sort of the opened node is advanced a little each frame, and stops when its list is closed.
++	-- Values that were already calculated are kept for the next time it is opened
++	local drawSortStatus = controls.sortStatus.Draw
++	controls.sortStatus.Draw = function(control, ...)
++		local openNode
++		for nodeId = 1, 5 do
++			if controls["modSelectNode"..nodeId].dropped then
++				openNode = nodeId
++			end
++		end
++		local stat = sortList[controls.sort.selIndex].stat
++		if openNode ~= sortNode then
++			sortNode = openNode
++			sortProgress = 0
++			sortRoutine = openNode and stat and coroutine.create(calculateSort) or nil
++		end
++		if sortRoutine then
++			local routine = sortRoutine
++			local success, errMsg = coroutine.resume(routine, openNode, stat)
++			if not success then
++				sortRoutine = nil
++				error(errMsg)
++			elseif coroutine.status(routine) == "dead" then
++				sortRoutine = nil
++			end
++		end
++		return drawSortStatus(control, ...)
++	end
+ 	-- populate dropdowns with item mods
+ 	for nodeId, defaultOrder in pairs(nodeSelections) do
+ 		for index, mod in pairs(modList[nodeId]) do
+@@ -4410,11 +4543,12 @@ function ItemsTabClass:AddItemTooltip(tooltip, item, slot, dbMode, maxWidth)
+ 	end
+ 	self:SetTooltipHeaderInfluence(tooltip, item)
+ 	-- Item name
++	local patchLabel = data.patch330.GetItemLabel(item)
+ 	if item.title then
+-		tooltip:AddLine(fontSizeTitle, rarityCode..item.title, "FONTIN SC")
++		tooltip:AddLine(fontSizeTitle, rarityCode..patchLabel..item.title, "FONTIN SC")
+ 		tooltip:AddLine(fontSizeTitle, rarityCode..item.baseName:gsub(" %(.+%)",""),"FONTIN SC")
+ 	else
+-		tooltip:AddLine(fontSizeTitle, rarityCode..item.namePrefix..item.baseName:gsub(" %(.+%)","")..item.nameSuffix, "FONTIN SC")
++		tooltip:AddLine(fontSizeTitle, rarityCode..patchLabel..item.namePrefix..item.baseName:gsub(" %(.+%)","")..item.nameSuffix, "FONTIN SC")
+ 	end
+ 	for _, curInfluenceInfo in ipairs(influenceInfo) do
+ 		if item[curInfluenceInfo.key] and not main.showFlavourText then
+diff --git a/src/Classes/SharedItemListControl.lua b/src/Classes/SharedItemListControl.lua
+index cbbb327..7741200 100644
+--- a/src/Classes/SharedItemListControl.lua
++++ b/src/Classes/SharedItemListControl.lua
+@@ -31,7 +31,7 @@ end
+ 
+ function SharedItemListClass:GetRowValue(column, index, item)
+ 	if column == 1 then
+-		return colorCodes[item.rarity] .. item.name
++		return colorCodes[item.rarity] .. data.patch330.GetItemLabel(item) .. item.name
+ 	end
+ end
+ 
+diff --git a/src/Modules/AddImplicitPopup.lua b/src/Modules/AddImplicitPopup.lua
+index b324c47..2b8135f 100644
+--- a/src/Modules/AddImplicitPopup.lua
++++ b/src/Modules/AddImplicitPopup.lua
+@@ -15,6 +15,42 @@ local function buildModSortList()
+ 	return sortList, sortStats
+ end
+ 
++-- Lists the vestigial implicits that can be on the given item
++---@param displayItem Item
++function M.GetVestigialMods(displayItem)
++	local isUnique = displayItem.rarity == "UNIQUE" or displayItem.rarity == "RELIC"
++	local titleLower = isUnique and displayItem.title and displayItem.title:lower():gsub("^foulborn ", "")
++	local list = {}
++	for id, uniqueTitle in pairs(data.vestigialModMappings) do
++		local sourceTitleLower = uniqueTitle:lower()
++		local altSource = data.vestigialAltSources[id]
++		local unique = main.uniqueDB.byTitle[sourceTitleLower]
++		if unique
++			-- vestigial implicits can only end up on the same item type
++			and unique.base.type == displayItem.type
++			-- avoid adding the item's own mods as vestigial
++			and (titleLower ~= sourceTitleLower or altSource) then
++			local mod = copyTable(data.itemMods.Vestigial[id])
++			-- quivers can only be vestigial since 3.30
++			local isNew = displayItem.type == "Quiver" or data.patch330.uniques[sourceTitleLower]
++			t_insert(list, {
++				label = data.patch330.GetLabel(isNew) .. colorCodes.VESTIGIAL .. table.concat(mod, "/"),
++				mod = mod,
++				type = "vestigial",
++				uniqueTitle = altSource and uniqueTitle .. ", " .. altSource or uniqueTitle,
++				id = id,
++			})
++		end
++	end
++	table.sort(list, function(a, b)
++		if a.mod.group == b.mod.group then
++			return a.id < b.id
++		end
++		return a.mod.group < b.mod.group
++	end)
++	return list
++end
++
+ -- Opens the custom Implicit popup
+ ---@param itemsTab ItemsTab
+ ---@param displayItem Item
+@@ -25,6 +61,7 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+ 	local modGroups = {}
+ 	local sortList, sortStats = buildModSortList()
+ 	if not displayItem then return end
++	local titleLower = displayItem.title and displayItem.title:lower():gsub("^foulborn ", "")
+ 	-- these closures should probably be refactored to be outside this function
+ 	-- at some point
+ 	local function setDefaultSortOrder()
+@@ -119,57 +156,14 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+ 				modGroups[i].label = modList[modGroups[i].modListIndex][1].label:gsub("%([%d%.]+%-[%d%.]+%)", "#"):gsub("[%d%.]+", "#")
+ 			end
+ 		elseif sourceId == "VESTIGIAL" then
+-			for id, uniqueTitle in pairs(data.vestigialModMappings) do
+-				local titleLower = uniqueTitle:lower()
+-				local unique = main.uniqueDB.byTitle[titleLower]
+-				if not unique
+-					-- vestigial implicits can only end up on the same item type
+-					or (unique.base.type ~= displayItem.type)
+-					-- avoid adding the item's own mods as vestigial
+-					or (displayItem.title:lower() == titleLower) then
+-					goto vestigialContinue
+-				end
+-				local mod = copyTable(data.itemMods.Vestigial[id])
+-				local modLabel = colorCodes.VESTIGIAL .. table.concat(mod, "/")
+-				t_insert(modList, { {
+-					label = modLabel,
+-					mod = mod,
+-					type = "vestigial",
+-					uniqueTitle = uniqueTitle,
+-					modListIndex = #modList + 1,
+-					id = id,
+-				} })
+-				groupIndexes[mod.group] = #modGroups
+-				::vestigialContinue::
+-			end
+-			table.sort(modList, function(a, b)
+-				a = a[1]
+-				b = b[1]
+-				if a.group == b.group then
+-					return a.id < b.id
+-				end
+-				return a.mod.group < b.mod.group
+-			end)
+-			for i, elem in ipairs(modList) do
+-				local group = elem[1]
+-				group.modListIndex = i
+-				table.insert(modGroups, elem[1])
++			for i, listMod in ipairs(M.GetVestigialMods(displayItem)) do
++				listMod.modListIndex = i
++				t_insert(modList, { listMod })
++				t_insert(modGroups, listMod)
+ 			end
+ 		end
+ 		setDefaultSortOrder()
+ 	end
+-	local titleLower = displayItem.title and displayItem.title:lower()
+-	local displayDBUnique = main.uniqueDB.byTitle[titleLower]
+-	if displayItem.rarity == "UNIQUE" and displayDBUnique
+-		and data.vestigialUniqueBaseTypes[displayItem.base.type]
+-		-- the source field should mean that the item comes from a specific
+-		-- mechanic, which usually means it is not in the core drop pool
+-		and (not displayDBUnique.source
+-			-- this is the only exception to the above, as it occasionally drops
+-			-- instead of other body armours in legion
+-			or titleLower == "stasis prison") then
+-		t_insert(sourceList, { label = "Vestigial", sourceId = "VESTIGIAL" })
+-	end
+ 	if (displayItem.rarity ~= "UNIQUE" and displayItem.rarity ~= "RELIC") and (displayItem.type == "Helmet" or displayItem.type == "Body Armour" or displayItem.type == "Gloves" or displayItem.type == "Boots") then
+ 		if displayItem.cleansing then
+ 			t_insert(sourceList, { label = "Searing Exarch", sourceId = "EXARCH" })
+@@ -178,6 +172,24 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+ 			t_insert(sourceList, { label = "Eater of Worlds", sourceId = "EATER" })
+ 		end
+ 	end
++	local isUnique = displayItem.rarity == "UNIQUE" or displayItem.rarity == "RELIC"
++	-- rare items can only have a vestigial implicit if they are corrupted, so for those it is in the corrupt popup
++	if isUnique and data.vestigialUniqueBaseTypes[displayItem.base.type] then
++		local displayDBUnique = titleLower and main.uniqueDB.byTitle[titleLower]
++		-- the source field should mean that the item comes from a specific
++		-- mechanic (e.g. a boss), which usually means it is not in the core drop
++		-- pool and so can't be the result of breaking out an enshrouded item
++		local canBeVestigial = data.vestigialDropOverrides[titleLower]
++		if canBeVestigial == nil then
++			canBeVestigial = not (displayDBUnique and displayDBUnique.source)
++		end
++		if canBeVestigial and not displayItem.foulborn then
++			buildMods("VESTIGIAL")
++			if modGroups[1] then
++				t_insert(sourceList, { label = "Vestigial", sourceId = "VESTIGIAL" })
++			end
++		end
++	end
+ 	t_insert(sourceList, { label = "Custom", sourceId = "CUSTOM" })
+ 	buildMods(sourceList[1].sourceId)
+ 	---Applies a candidate listMod to the item, mirroring the mutation addModifier()
+diff --git a/src/Modules/Data.lua b/src/Modules/Data.lua
+index d3aa27f..780f42d 100644
+--- a/src/Modules/Data.lua
++++ b/src/Modules/Data.lua
+@@ -859,6 +859,21 @@ data.vestigialUniqueBaseTypes = {
+ 	Gloves = true,
+ 	Boots = true,
+ 	Shield = true,
++	Quiver = true,
++}
++-- Only uniques that can drop anywhere can be vestigial. Usually an item with a source can't drop anywhere,
++-- these are the exceptions (true = can be vestigial)
++-- Source: the drop restricted field of the items on https://www.poewiki.net
++---@type table<string, boolean>
++data.vestigialDropOverrides = {
++	-- can very rarely be the result of an enshrouded body armour
++	["stasis prison"] = true,
++	["hyrri's bite"] = true,
++	["rigwald's quills"] = true,
++	["the immortal will"] = true,
++	["mutewind whispersteps"] = false,
++	["remnant of empires"] = false,
++	["slivers of providence"] = false,
+ }
+ -- map from mod ID to what item it *should* come from
+ ---@type table<string, string>
+@@ -869,6 +884,44 @@ for k, v in pairs(data.vestigialModMappings) do
+ 	-- 	assert(v[1], "Data/Vestigial is malformed")
+ 	-- end
+ end
++-- Quivers were added to the vestigial pool in 3.30, and aren't in the generated data yet
++-- Source: https://www.poewiki.net/wiki/Vestigial_unique_item#Quivers
++-- Some modifiers come from two different uniques, in which case the second one is in the alternative sources
++---@type table<string, string>
++data.vestigialAltSources = { }
++for index, entry in ipairs({
++	{ "Ahuana's Bite", "Enemies Chilled by your Hits have Damage taken increased by Chill Effect" },
++	{ "Asphyxia's Wrath", "Hexes Transfer to all Enemies within 3 metres when Hexed Enemy dies" },
++	{ "Blackgleam", "50% of Physical Damage Converted to Fire Damage", alt = "The Signal Fire" },
++	{ "Craghead", "200% increased Stun Duration on Enemies", alt = "Cragfall" },
++	{ "Drillneck", "Arrows deal 50% increased Damage with Hits and Ailments to Targets they Pierce" },
++	{ "Hyrri's Demise", "Adds 1 to 2 Cold Damage to Attacks per 10 Dexterity", alt = "The Poised Prism" },
++	{ "Hyrri's Demise", "Adds 1 to 2 Fire Damage to Attacks per 10 Strength", alt = "The Poised Prism" },
++	{ "Hyrri's Demise", "Adds 0 to 3 Lightning Damage to Attacks per 10 Intelligence", alt = "The Poised Prism" },
++	{ "Rearguard", "20% Chance to Block Attack Damage" },
++	{ "Rigwald's Quills", "Arrows Fork" },
++	{ "Maloney's Nightfall", "60% increased Damage with Hits and Ailments against Blinded Enemies" },
++	{ "Saemus' Gift", "1% increased Lightning Damage per 10 Intelligence" },
++	{ "The Shattered Divinity", "Grants Level 1 Summon Greater Harbinger of Directions" },
++	{ "Skirmish", "Attack Skills have +1 to maximum number of Summoned Totems" },
++	{ "Soul Strike", "80% faster start of Energy Shield Recharge" },
++	{ "Replica Soul Strike", "40% increased Maximum total Life Recovery per second from Leech" },
++	{ "Spinehail", "Bow Attacks Sacrifice a random Damageable Minion to fire 3 additional Arrows" },
++	{ "Scorpion's Call", "30% increased Attack Speed if you've changed Stance Recently" },
++	{ "Voidfletcher", "Consumes a Void Charge to Trigger Level 20 Void Shot when you fire Arrows with a Non-Triggered Skill", "5 Maximum Void Charges", "Gain a Void Charge every second" },
++}) do
++	local modId = string.format("VestigialQuiver%02d", index)
++	if not data.itemMods.Vestigial[modId] then
++		local mod = { affix = "", statOrder = { }, level = 1, group = modId, weightKey = { }, weightVal = { }, modTags = { "divergentunique" } }
++		for i = 2, #entry do
++			mod[i - 1] = entry[i]
++			mod.statOrder[i - 1] = i
++		end
++		data.itemMods.Vestigial[modId] = mod
++	end
++	data.vestigialModMappings[modId] = entry[1]
++	data.vestigialAltSources[modId] = entry.alt
++end
+ -- Cluster jewel data
+ data.clusterJewels = LoadModule("Data/ClusterJewels")
+ 
+@@ -1249,6 +1302,54 @@ LoadModule("Data/Bases/wickerman")(data.itemBases)
+ ---@field name string
+ ---@field base ItemBase
+ 
++-- Content added in patch 3.30, which is labelled as such in lists and tooltips
++-- Sources: https://www.poewiki.net/wiki/Version_3.30.0 and the differences between the 3.29 and 3.30 game data
++data.patch330 = {
++	label = "(3.30) ",
++	uniques = {
++		["bane of the apostate"] = true,
++		["corpse rose"] = true,
++		["dreadmaidens' sacrament"] = true,
++		["hide of the vendigo"] = true,
++		["mantle of dreams"] = true,
++		["ordered fate"] = true,
++		["putrid seed"] = true,
++		["the covetous dark"] = true,
++		["the sword of ages"] = true,
++		["unwilling embrace"] = true,
++		["veil of flesh"] = true,
++	},
++	bases = {
++		["Mycelium Core"] = true,
++	},
++	essences = {
++		["Essence of Trickery"] = true,
++	},
++	gems = {
++		["Arcane Link"] = true,
++		["Fireball of Radiation"] = true,
++	},
++	craftGroups = {
++		ItemGenerationCannotChangePrefixesCount = true,
++		ItemGenerationCannotChangeSuffixesCount = true,
++	},
++}
++-- These return the label to put in front of the displayed name, or an empty string.
++-- It must never become part of the name itself, as that is used for parsing and saving
++function data.patch330.GetLabel(isNew)
++	return isNew and data.patch330.label or ""
++end
++function data.patch330.GetBaseLabel(name, base)
++	return data.patch330.GetLabel(data.patch330.bases[name] or (base and base.type == "Viscera"))
++end
++function data.patch330.GetItemLabel(item)
++	local title = (item.rarity == "UNIQUE" or item.rarity == "RELIC") and item.title and item.title:lower():gsub("^foulborn ", "")
++	if title and data.patch330.uniques[title] then
++		return data.patch330.label
++	end
++	return data.patch330.GetBaseLabel(item.baseName, item.base)
++end
++
+ ---@type table<string, ItemBaseEntry[]>
+ -- Build lists of item bases, separated by type
+ data.itemBaseLists = {}
+@@ -1260,7 +1361,8 @@ for name, base in pairs(data.itemBases) do
+ 		end
+ 		data.itemBaseLists[type] = data.itemBaseLists[type] or { }
+ 		local label = name:gsub(" %(.+%)","")
+-		local searchTerms = { name }
++		label = data.patch330.GetBaseLabel(name, base) .. label
++		local searchTerms = { label, name }
+ 		if base.implicit then
+ 			t_insert(searchTerms, base.implicit)
+ 		end

@@ -1,0 +1,29 @@
+# Patched Path of Building
+
+An unofficial fork of [Path of Building Community](https://github.com/PathOfBuildingCommunity/PathOfBuilding) with some extra changes. Please don't report problems with this version to them.
+
+## Changes
+
+- "Increased Explicit Modifier magnitudes" from Heist enchants and Crucible is calculated and shown in tooltips
+- Crucible window: sort by a stat, calculated for one node at a time when its list is opened
+- Catalysts can be chosen on all amulets, rings and belts, and changing them doesn't alter crafted rolls
+- Vestigial implicits: quivers are supported, uniques that can't be vestigial don't offer them, and for rare items they are in the Corrupt window
+- Content added in patch 3.30 is labelled "(3.30)"
+
+## How it works
+
+- `main` (this branch) has our changes as `patches/*.patch`, made for the official version in `patches/BASE`.
+- `patched` has the finished program. It is generated, so don't edit it.
+- Every 6 hours, and on every push to `main`, GitHub Actions applies the patches to the newest official release, runs the official tests and ours, and publishes the result to `patched`. If the patches don't fit any more or a test fails, nothing is published and the last working version stays.
+
+## Using it
+
+Close Path of Building and run this once:
+
+    powershell -ExecutionPolicy Bypass -File use-fork.ps1 -Repo penoli/PathOfBuilding
+
+After that, "Update Ready" in Path of Building installs the patched version.
+
+## Changing the patches
+
+Check out the official commit in `patches/BASE`, apply the patches, make the changes, and write the new `git diff --binary` to `patches/`. After a conflict, do the same with the newest official release and put its commit in `patches/BASE`.
