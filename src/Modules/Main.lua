@@ -266,7 +266,7 @@ function main:Init()
 	end
 	self.controls.forkLabel = new("LabelControl"):LabelControl({"BOTTOMLEFT",self.anchorMain,"BOTTOMLEFT"}, {148, -26, 0, 16}, "")
 	self.controls.forkLabel.label = function()
-		return "^8PoB Community Fork"
+		return "^x50E050Patched Version"
 	end
 	self.controls.versionLabel = new("LabelControl"):LabelControl({"BOTTOMLEFT",self.anchorMain,"BOTTOMLEFT"}, {148, -2, 0, 16}, "")
 	self.controls.versionLabel.label = function()
@@ -1200,6 +1200,8 @@ function main:OpenOptionsPopup(savedState)
 	end
 
 	controls.betaTest.state = self.betaTest
+	controls.betaTest.enabled = false
+	controls.betaTest.tooltipText = "The patched version has no beta test builds."
 	controls.edgeSearchHighlight.state = self.edgeSearchHighlight
 	controls.titlebarName.state = self.showTitlebarName
 	controls.showPublicBuilds.state = self.showPublicBuilds
@@ -1234,7 +1236,8 @@ function main:OpenOptionsPopup(savedState)
 			self.modes.LIST:BuildList()
 		end
 		if not launch.devMode then
-			main:SetManifestBranch(self.betaTest and "beta" or "master")
+			-- The patched version is only published on this branch
+			main:SetManifestBranch("patched")
 		end
 		SetDPIScaleOverridePercent(self.dpiScaleOverridePercent)
 		main:ClosePopup()
@@ -1478,7 +1481,7 @@ function main:OpenAboutPopup(helpSectionIndex)
 	controls.close = new("ButtonControl"):ButtonControl({"TOPRIGHT",nil,"TOPRIGHT"}, {-10, 10, 50, 20}, "Close", function()
 		self:ClosePopup()
 	end)
-	controls.version = new("LabelControl"):LabelControl(nil, {0, 18, 0, 18}, "^7Path of Building Community Fork v"..launch.versionNumber)
+	controls.version = new("LabelControl"):LabelControl(nil, {0, 18, 0, 18}, "^7Path of Building Community Fork v"..launch.versionNumber.." ^x50E050(patched, unofficial)")
 	controls.forum = new("LabelControl"):LabelControl(nil, {0, 36, 0, 18}, "^7Based on Openarl's Path of Building")
 	controls.github = new("ButtonControl"):ButtonControl(nil, {0, 62, 438, 18}, "^7GitHub page: ^x4040FFhttps://github.com/PathOfBuildingCommunity/PathOfBuilding", function(control)
 		OpenURL("https://github.com/PathOfBuildingCommunity/PathOfBuilding")

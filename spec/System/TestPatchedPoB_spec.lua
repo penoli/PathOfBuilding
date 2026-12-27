@@ -56,4 +56,21 @@ describe("TestPatchedPoB", function()
 		assert.are.equals("(3.30) ", data.patch330.GetItemLabel(item))
 		assert.is_nil(item:BuildRaw():find("3.30", 1, true))
 	end)
+
+	it("shows that this is the patched version", function()
+		assert.is_truthy(main.controls.forkLabel.label():find("Patched", 1, true))
+	end)
+
+	it("keeps updating from the patched branch after saving the options", function()
+		local devMode, setManifestBranch, saveSettings = launch.devMode, main.SetManifestBranch, main.SaveSettings
+		local branch
+		launch.devMode = false
+		main.SetManifestBranch = function(_, name) branch = name end
+		main.SaveSettings = function() end
+		main:OpenOptionsPopup()
+		local ok, err = pcall(main.popups[1].controls.save.onClick)
+		launch.devMode, main.SetManifestBranch, main.SaveSettings = devMode, setManifestBranch, saveSettings
+		assert.is_true(ok, err)
+		assert.are.equals("patched", branch)
+	end)
 end)
