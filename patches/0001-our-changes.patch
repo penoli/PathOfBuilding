@@ -1,9 +1,9 @@
 diff --git a/spec/System/TestPatchedPoB_spec.lua b/spec/System/TestPatchedPoB_spec.lua
 new file mode 100644
-index 0000000..f9878cb
+index 0000000..bff8d54
 --- /dev/null
 +++ b/spec/System/TestPatchedPoB_spec.lua
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,76 @@
 +-- Tests for the changes this patched version makes to Path of Building
 +describe("TestPatchedPoB", function()
 +	local itemsTab
@@ -61,6 +61,23 @@ index 0000000..f9878cb
 +		local item = main.uniqueDB.byTitle["veil of flesh"]
 +		assert.are.equals("(3.30) ", data.patch330.GetItemLabel(item))
 +		assert.is_nil(item:BuildRaw():find("3.30", 1, true))
++	end)
++
++	it("shows that this is the patched version", function()
++		assert.is_truthy(main.controls.forkLabel.label():find("Patched", 1, true))
++	end)
++
++	it("keeps updating from the patched branch after saving the options", function()
++		local devMode, setManifestBranch, saveSettings = launch.devMode, main.SetManifestBranch, main.SaveSettings
++		local branch
++		launch.devMode = false
++		main.SetManifestBranch = function(_, name) branch = name end
++		main.SaveSettings = function() end
++		main:OpenOptionsPopup()
++		local ok, err = pcall(main.popups[1].controls.save.onClick)
++		launch.devMode, main.SetManifestBranch, main.SaveSettings = devMode, setManifestBranch, saveSettings
++		assert.is_true(ok, err)
++		assert.are.equals("patched", branch)
 +	end)
 +end)
 diff --git a/src/Classes/GemSelectControl.lua b/src/Classes/GemSelectControl.lua
@@ -1094,3 +1111,44 @@ index d3aa27f..780f42d 100644
  		if base.implicit then
  			t_insert(searchTerms, base.implicit)
  		end
+diff --git a/src/Modules/Main.lua b/src/Modules/Main.lua
+index 91e220c..633d58b 100644
+--- a/src/Modules/Main.lua
++++ b/src/Modules/Main.lua
+@@ -266,7 +266,7 @@ function main:Init()
+ 	end
+ 	self.controls.forkLabel = new("LabelControl"):LabelControl({"BOTTOMLEFT",self.anchorMain,"BOTTOMLEFT"}, {148, -26, 0, 16}, "")
+ 	self.controls.forkLabel.label = function()
+-		return "^8PoB Community Fork"
++		return "^x50E050Patched Version"
+ 	end
+ 	self.controls.versionLabel = new("LabelControl"):LabelControl({"BOTTOMLEFT",self.anchorMain,"BOTTOMLEFT"}, {148, -2, 0, 16}, "")
+ 	self.controls.versionLabel.label = function()
+@@ -1200,6 +1200,8 @@ function main:OpenOptionsPopup(savedState)
+ 	end
+ 
+ 	controls.betaTest.state = self.betaTest
++	controls.betaTest.enabled = false
++	controls.betaTest.tooltipText = "The patched version has no beta test builds."
+ 	controls.edgeSearchHighlight.state = self.edgeSearchHighlight
+ 	controls.titlebarName.state = self.showTitlebarName
+ 	controls.showPublicBuilds.state = self.showPublicBuilds
+@@ -1234,7 +1236,8 @@ function main:OpenOptionsPopup(savedState)
+ 			self.modes.LIST:BuildList()
+ 		end
+ 		if not launch.devMode then
+-			main:SetManifestBranch(self.betaTest and "beta" or "master")
++			-- The patched version is only published on this branch
++			main:SetManifestBranch("patched")
+ 		end
+ 		SetDPIScaleOverridePercent(self.dpiScaleOverridePercent)
+ 		main:ClosePopup()
+@@ -1478,7 +1481,7 @@ function main:OpenAboutPopup(helpSectionIndex)
+ 	controls.close = new("ButtonControl"):ButtonControl({"TOPRIGHT",nil,"TOPRIGHT"}, {-10, 10, 50, 20}, "Close", function()
+ 		self:ClosePopup()
+ 	end)
+-	controls.version = new("LabelControl"):LabelControl(nil, {0, 18, 0, 18}, "^7Path of Building Community Fork v"..launch.versionNumber)
++	controls.version = new("LabelControl"):LabelControl(nil, {0, 18, 0, 18}, "^7Path of Building Community Fork v"..launch.versionNumber.." ^x50E050(patched, unofficial)")
+ 	controls.forum = new("LabelControl"):LabelControl(nil, {0, 36, 0, 18}, "^7Based on Openarl's Path of Building")
+ 	controls.github = new("ButtonControl"):ButtonControl(nil, {0, 62, 438, 18}, "^7GitHub page: ^x4040FFhttps://github.com/PathOfBuildingCommunity/PathOfBuilding", function(control)
+ 		OpenURL("https://github.com/PathOfBuildingCommunity/PathOfBuilding")

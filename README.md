@@ -9,6 +9,7 @@ An unofficial fork of [Path of Building Community](https://github.com/PathOfBuil
 - Catalysts can be chosen on all amulets, rings and belts, and changing them doesn't alter crafted rolls
 - Vestigial implicits: quivers are supported, uniques that can't be vestigial don't offer them, and for rare items they are in the Corrupt window
 - Content added in patch 3.30 is labelled "(3.30)"
+- "Patched Version" is shown in green at the bottom left, where the official version shows "PoB Community Fork"
 
 ## How it works
 
@@ -20,7 +21,7 @@ An unofficial fork of [Path of Building Community](https://github.com/PathOfBuil
 
 Close Path of Building, download `Switch-PoB.cmd` from the [latest release](https://github.com/penoli/PathOfBuilding/releases/latest) and double-click it. If you use the portable version, put it in that folder first.
 
-After that, "Update Ready" in Path of Building installs the patched version, and later updates too. Run the file again to go back to the official version.
+After that, "Update Ready" in Path of Building installs the patched version, and later updates too. Run the file again to see which version is installed, or to go back to the official one. If you have more than one copy of Path of Building, it asks which one to switch.
 
 To release a changed `Switch-PoB.cmd`, push a tag such as `switch-v2`.
 
