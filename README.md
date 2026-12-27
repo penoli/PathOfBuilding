@@ -18,11 +18,11 @@ An unofficial fork of [Path of Building Community](https://github.com/PathOfBuil
 
 ## Using it
 
-Close Path of Building and run this once:
+Close Path of Building, download `Switch-PoB.cmd` from the [latest release](https://github.com/penoli/PathOfBuilding/releases/latest) and double-click it. If you use the portable version, put it in that folder first.
 
-    powershell -ExecutionPolicy Bypass -File use-fork.ps1 -Repo penoli/PathOfBuilding
+After that, "Update Ready" in Path of Building installs the patched version, and later updates too. Run the file again to go back to the official version.
 
-After that, "Update Ready" in Path of Building installs the patched version.
+To release a changed `Switch-PoB.cmd`, push a tag such as `switch-v2`.
 
 ## Changing the patches
 
