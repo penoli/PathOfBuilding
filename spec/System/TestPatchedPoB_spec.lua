@@ -173,10 +173,15 @@ describe("TestPatchedPoB", function()
 			return false
 		end
 
+		-- returns whether a synthesis implicit can be added, and the reason that is shown if not
 		local function offersSynthesis(raw)
-			local offered = selectSource(openPopup(raw), "Synthesis")
+			local controls = openPopup(raw)
+			assert.is_true(selectSource(controls, "Synthesis"))
+			local offered = controls.save:IsEnabled()
+			assert.are.equals(not offered, controls.blockReason:IsShown())
+			local reason = not offered and controls.blockReason.label() or nil
 			main:ClosePopup()
-			return offered
+			return offered, reason
 		end
 
 		-- selects a modifier by the text of one of its tiers
@@ -249,10 +254,21 @@ describe("TestPatchedPoB", function()
 
 		it("is only offered on items that can be synthesised", function()
 			assert.is_true(offersSynthesis("Rarity: RARE\nX\nTitan Greaves"))
-			assert.is_false(offersSynthesis("Rarity: RARE\nX\nTitan Greaves\nShaper Item"))
-			assert.is_false(offersSynthesis("Rarity: RARE\nX\nTitan Greaves\nImplicits: 0\n{fractured}+85 to maximum Life"))
+			for _, influence in ipairs({ "Shaper Item", "Searing Exarch Item" }) do
+				local offered, reason = offersSynthesis("Rarity: RARE\nX\nTitan Greaves\n" .. influence)
+				assert.is_false(offered)
+				assert.is_truthy(reason:find("Influenced", 1, true))
+			end
 			assert.is_true(offersSynthesis(main.uniqueDB.byTitle["nebulis"]:BuildRaw()))
 			assert.is_false(offersSynthesis(main.uniqueDB.byTitle["headhunter"]:BuildRaw()))
+		end)
+
+		it("can be added to fractured items", function()
+			local item = addMod("Rarity: RARE\nX\nTitan Greaves\nImplicits: 0\n{fractured}+85 to maximum Life", "+(9-11) to Strength")
+			item = new("Item"):Item(item:BuildRaw())
+			assert.is_true(item.synthesised)
+			assert.are.equals(1, #item.implicitModLines)
+			assert.is_true(item.explicitModLines[1].fractured)
 		end)
 
 		it("replaces the implicit of the base, and allows three different modifiers", function()

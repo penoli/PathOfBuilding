@@ -399,7 +399,7 @@
 	<File name="GameVersions.lua" part="program" sha1="a476a52da1bf25bbb6978bee2b92dd1d5a3047c4" />
 	<File name="Launch.lua" part="program" sha1="08bb3ec56a37dedc6ea8334d82bcb124e425ca09" />
 	<File name="LaunchServer.lua" part="program" sha1="f15bdfbedaf887e19556490dce49b720f8365379" />
-	<File name="Modules/AddImplicitPopup.lua" part="program" sha1="d8f722e05aef752c13acd4060632b36e2f3a5385" />
+	<File name="Modules/AddImplicitPopup.lua" part="program" sha1="6ff6274507c501cae41dca895d989097f83cf13a" />
 	<File name="Modules/Build.lua" part="program" sha1="4bd82f220d5e69e1658e2d8605a3595db2fb624b" />
 	<File name="Modules/BuildDisplayStats.lua" part="program" sha1="ffc4da3b13c3d50f3580b452622429f0bd7e70ab" />
 	<File name="Modules/BuildList.lua" part="program" sha1="daa0c88f606ade9687f037b6e99c9cec2904200e" />

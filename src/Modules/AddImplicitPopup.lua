@@ -59,23 +59,24 @@ local function getLineWithoutValues(line)
 	return (line:gsub("%(%-?[%d%.]+%-%-?[%d%.]+%)", "#"):gsub("%d+%.?%d*", "#"))
 end
 
--- Whether the item can be synthesised. Synthesised items can't be influenced or fractured
+-- Returns why the item can't have synthesis implicits, or nil if it can.
+-- Fractured items can have them, as synthesised items can be fractured
 ---@param item Item
-function M.CanBeSynthesised(item)
+---@return string?
+function M.GetSynthesisBlockReason(item)
+	if item.synthesised then
+		return
+	end
 	if item.rarity == "UNIQUE" or item.rarity == "RELIC" then
-		return data.synthesisImplicits.uniques[item.title and item.title:lower() or ""] or false
+		if not data.synthesisImplicits.uniques[item.title and item.title:lower() or ""] then
+			return "This unique can't be synthesised"
+		end
 	end
 	for _, influence in ipairs(itemLib.influenceInfo.all) do
 		if item[influence.key] then
-			return false
+			return "Influenced items can't be synthesised"
 		end
 	end
-	for _, modLine in ipairs(item.explicitModLines) do
-		if modLine.fractured then
-			return false
-		end
-	end
-	return not item.fractured
 end
 
 -- Lists the synthesis implicits that can be on the given item, from the lowest to the highest tier
@@ -297,10 +298,13 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
 			end
 		end
 	end
-	if M.CanBeSynthesised(displayItem) and M.GetSynthesisMods(displayItem)[1] then
-		t_insert(sourceList, { label = "Synthesis", sourceId = "SYNTHESIS" })
-	end
 	t_insert(sourceList, { label = "Custom", sourceId = "CUSTOM" })
+	local hasSynthesisMods = M.GetSynthesisMods(displayItem)[1] ~= nil
+	local synthesisBlockReason = M.GetSynthesisBlockReason(displayItem)
+	if hasSynthesisMods then
+		-- always listed, but only the default if the item can have them
+		t_insert(sourceList, #sourceList + (synthesisBlockReason and 1 or 0), { label = "Synthesis", sourceId = "SYNTHESIS" })
+	end
 	buildMods(sourceList[1].sourceId)
 	---Applies a candidate listMod to the item, mirroring the mutation addModifier()
 	---performs at click-time. Eldritch (exarch/eater) sources replace an existing
@@ -447,7 +451,7 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
 	end
 	-- Shows what the item gains from the synthesis implicit, compared to its current implicits
 	local function addSynthesisComparison(tooltip, listMod)
-		if not canAddSynthesisImplicit(displayItem, listMod) then
+		if synthesisBlockReason or not canAddSynthesisImplicit(displayItem, listMod) then
 			return
 		end
 		local item = new("Item"):Item(displayItem:BuildRaw())
@@ -559,12 +563,19 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
 		main:ClosePopup()
 	end)
 	controls.save.enabled = function()
-		return sourceList[controls.source.selIndex].sourceId ~= "SYNTHESIS" or canAddSynthesisImplicit(displayItem, getSelectedMod())
+		return sourceList[controls.source.selIndex].sourceId ~= "SYNTHESIS"
+			or not synthesisBlockReason and canAddSynthesisImplicit(displayItem, getSelectedMod())
+	end
+	-- Says why the button is disabled
+	controls.blockReason = new("LabelControl"):LabelControl({ "BOTTOMLEFT", nil, "BOTTOMLEFT" }, { 10, -10, 0, 14 }, function()
+		return colorCodes.NEGATIVE .. (synthesisBlockReason or "Already has " .. maxSynthesisImplicits .. " synthesis implicits")
+	end)
+	controls.blockReason.shown = function()
+		return not controls.save:IsEnabled()
 	end
 	controls.save.tooltipFunc = function(tooltip)
 		tooltip:Clear()
 		if not controls.save:IsEnabled() then
-			tooltip:AddLine(16, "^7An item can only have " .. maxSynthesisImplicits .. " synthesis implicits.")
 			return
 		end
 		itemsTab:AddItemTooltip(tooltip, addModifier())
@@ -573,7 +584,7 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
 		main:ClosePopup()
 	end)
 	local popupHeight = 130
-	if not controls.modSelect.shown() then
+	if not controls.modSelect.shown() and not hasSynthesisMods then
 		popupHeight = popupHeight - 20
 	end
 	main:OpenPopup(710, popupHeight, "Add Implicit to Item", controls, "save", sourceList[controls.source.selIndex].sourceId == "CUSTOM" and "custom")
