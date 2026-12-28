@@ -1,9 +1,9 @@
 diff --git a/spec/System/TestPatchedPoB_spec.lua b/spec/System/TestPatchedPoB_spec.lua
 new file mode 100644
-index 0000000..4e6cbb6
+index 0000000..f088635
 --- /dev/null
 +++ b/spec/System/TestPatchedPoB_spec.lua
-@@ -0,0 +1,462 @@
+@@ -0,0 +1,541 @@
 +-- Tests for the changes this patched version makes to Path of Building
 +describe("TestPatchedPoB", function()
 +	local itemsTab
@@ -465,6 +465,85 @@ index 0000000..4e6cbb6
 +			assert.is_true(item.synthesised)
 +		end)
 +	end)
++
++	describe("ring enchantments", function()
++		local ring = "Rarity: RARE\nX\nCoral Ring\nImplicits: 1\n+25 to maximum Life\n{crafted}+20 to Strength"
++
++		local function openPopup(raw)
++			itemsTab:SetDisplayItem(new("Item"):Item(raw))
++			assert.is_truthy(itemsTab.controls.displayItemEnchant:IsShown())
++			itemsTab.controls.displayItemEnchant.onClick()
++			return main.popups[1].controls
++		end
++
++		local function select(controls, text)
++			for index, entry in ipairs(controls.enchantment.list) do
++				if entry.line == text then
++					controls.enchantment:SetSel(index)
++					return entry
++				end
++			end
++			error("not found: " .. text)
++		end
++
++		it("has one for every pair of oils", function()
++			local seen = {}
++			local count = 0
++			for _, line in ipairs(data.enchantments.Ring.BLIGHT) do
++				local oils = copyTable(data.ringEnchantmentOils[line])
++				table.sort(oils)
++				local pair = table.concat(oils, " ")
++				assert.is_nil(seen[pair], pair)
++				seen[pair] = true
++				count = count + 1
++			end
++			-- 13 oils
++			assert.are.equals(13 * 14 / 2, count)
++		end)
++
++		it("can be added, replaced and removed without changing the rest of the ring", function()
++			local before = new("Item"):Item(ring):BuildRaw()
++			local controls = openPopup(ring)
++			assert.is_false(controls.sort:IsShown())
++			local entry = select(controls, "Your Meteor Towers always Stun")
++			assert.is_truthy(entry.label:find("Crimson + Crimson", 1, true))
++			controls.save.onClick()
++			assert.are.equals("Your Meteor Towers always Stun", itemsTab.displayItem.enchantModLines[1].line)
++
++			-- one with two lines
++			controls = openPopup(itemsTab.displayItem:BuildRaw())
++			select(controls, "Your Fireball Towers fire an additional 8 Projectiles/Your Fireball Towers Projectiles fire in a circle")
++			controls.save.onClick()
++			assert.are.equals(2, #itemsTab.displayItem.enchantModLines)
++
++			controls = openPopup(itemsTab.displayItem:BuildRaw())
++			select(controls, "Your Chilling Towers deal 25% increased Damage")
++			controls.save.onClick()
++			local item = new("Item"):Item(itemsTab.displayItem:BuildRaw())
++			assert.are.equals(1, #item.enchantModLines)
++			assert.are.equals("+25 to maximum Life", item.implicitModLines[1].line)
++			assert.are.equals("+20 to Strength", item.explicitModLines[1].line)
++
++			controls = openPopup(item:BuildRaw())
++			controls.remove.onClick()
++			assert.are.equals(before, itemsTab.displayItem:BuildRaw())
++		end)
++
++		it("doesn't change the character or their minions", function()
++			local count = #new("Item"):Item(ring).slotModList[1]
++			assert.is_true(count >= 2)
++			for _, line in ipairs(data.enchantments.Ring.BLIGHT) do
++				local lines = {}
++				for part in line:gmatch("[^/]+") do
++					table.insert(lines, "{crafted}" .. part)
++				end
++				local item = new("Item"):Item("Rarity: RARE\nX\nCoral Ring\nImplicits: " .. #lines + 1 .. "\n" .. table.concat(lines, "\n")
++					.. "\n+25 to maximum Life\n{crafted}+20 to Strength")
++				assert.are.equals(#lines, #item.enchantModLines)
++				assert.are.equals(count, #item.slotModList[1], line)
++			end
++		end)
++	end)
 +end)
 diff --git a/src/Classes/GemSelectControl.lua b/src/Classes/GemSelectControl.lua
 index 314ab86..437507f 100644
@@ -829,7 +908,7 @@ index aff11b7..d79f9a1 100644
  end
  
 diff --git a/src/Classes/ItemsTab.lua b/src/Classes/ItemsTab.lua
-index 4c40b33..210ceae 100644
+index 4c40b33..fd91877 100644
 --- a/src/Classes/ItemsTab.lua
 +++ b/src/Classes/ItemsTab.lua
 @@ -694,6 +694,7 @@ holding Shift will put it in the second.]])
@@ -1039,7 +1118,17 @@ index 4c40b33..210ceae 100644
  	end
  	local slotName = item:GetPrimarySlot()
  	if activeOnly and self.activeItemSet.useSecondWeaponSet and (slotName == "Weapon 1" or slotName == "Weapon 2") then
-@@ -3011,7 +3040,7 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
+@@ -2975,7 +3004,8 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
+ 		wipeTable(enchantmentList)
+ 		local list = haveSkills and enchantments[skillList[controls.skill and controls.skill.selIndex or 1]] or enchantments
+ 		for _, enchantment in ipairs(list[enchantmentSourceList[controls.enchantmentSource and controls.enchantmentSource.selIndex or 1].name]) do
+-			t_insert(enchantmentList, { label = enchantment, line = enchantment })
++			local oils = self.build.data.ringEnchantmentOils[enchantment]
++			t_insert(enchantmentList, { label = enchantment .. (oils and " ^8(" .. table.concat(oils, " + ") .. ")" or ""), line = enchantment })
+ 		end
+ 		setDefaultSortOrder()
+ 	end
+@@ -3011,7 +3041,7 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
  				t_insert(item.enchantModLines, self.enchantSlot, { crafted = true, line = line })
  			end
  		end
@@ -1048,7 +1137,7 @@ index 4c40b33..210ceae 100644
  		return item
  	end
  	local function getSortValue(entry, stat, calcFunc, slotName, useFullDPS)
-@@ -3034,7 +3063,7 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
+@@ -3034,7 +3064,7 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
  			end
  			t_insert(item.enchantModLines, self.enchantSlot, { crafted = true, line = line })
  		end
@@ -1057,16 +1146,29 @@ index 4c40b33..210ceae 100644
  		local output = calcFunc({ repSlotName = slotName, repItem = item }, useFullDPS)
  		local value = data.powerStatList.GetFromOutput(output, sortStats[stat])
  		entry.sortValues[stat] = value
-@@ -3116,7 +3145,7 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
+@@ -3116,7 +3146,20 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
  	controls.enchantment = new("DropDownControl"):DropDownControl({"TOPLEFT",nil,"TOPLEFT"}, {100, 70, 495, 18}, enchantmentList)
  	controls.enchantment.tooltipFunc = function(tooltip, mode, index)
  		tooltip:Clear()
 -		self:AddItemTooltip(tooltip, enchantItem(index), self:GetComparisonSlotNameForItem(self.displayItem, true), true)
 +		self:AddItemTooltip(tooltip, enchantItem(index), self:GetComparisonSlotNameForItem(self.displayItem, true))
++		local entry = enchantmentList[index or controls.enchantment.selIndex]
++		local oils = entry and self.build.data.ringEnchantmentOils[entry.line]
++		if oils then
++			tooltip:AddSeparator(10)
++			tooltip:AddLine(16, "^7Oils: " .. table.concat(oils, " + "))
++		end
++	end
++	if self.displayItem.type == "Ring" then
++		-- these only change Blight towers, so there is no stat to sort by
++		controls.sortLabel.shown = false
++		controls.sort.shown = false
++		controls.enchantment.maxDroppedWidth = 800
++		controls.enchantment:CheckDroppedWidth(true)
  	end
  	controls.save = new("ButtonControl"):ButtonControl(nil, {-88, 100, 80, 20}, "Enchant", function()
  		self:SetDisplayItem(enchantItem())
-@@ -3312,7 +3341,21 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3312,7 +3355,21 @@ function ItemsTabClass:CorruptDisplayItem()
  		-- Glimpse of Chaos can transform into another helmet while retaining its special implicits.
  		table.insert(sourceList, isGlimpse and 1 or #sourceList + 1, "Glimpse of Chaos")
  	end
@@ -1088,7 +1190,7 @@ index 4c40b33..210ceae 100644
  	-- the amount of controls created
  	local maxImplicitNum = 5
  	local function buildImplicitList(modType)
-@@ -3328,7 +3371,7 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3328,7 +3385,7 @@ function ItemsTabClass:CorruptDisplayItem()
  				end
  			end
  		else
@@ -1097,7 +1199,7 @@ index 4c40b33..210ceae 100644
  				if mod.type == modType and self.displayItem:GetModSpawnWeight(mod) > 0 then
  					t_insert(implicitList[modType], { mod = mod })
  				end
-@@ -3380,7 +3423,7 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3380,7 +3437,7 @@ function ItemsTabClass:CorruptDisplayItem()
  			for _, entry in ipairs(implicitList[modType]) do
  				local mod = entry.mod
  				if not selectedGroups[mod.group] or selectedGroups[mod.group].idx == i then
@@ -1106,7 +1208,7 @@ index 4c40b33..210ceae 100644
  				end
  			end
  		end
-@@ -3403,7 +3446,9 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3403,7 +3460,9 @@ function ItemsTabClass:CorruptDisplayItem()
  		wipeTable(targetLines)
  		for _, modLine in ipairs(mod) do
  			modLine = (currentModType == "ScourgeUpside" and "{scourge}" or "") .. modLine
@@ -1117,7 +1219,7 @@ index 4c40b33..210ceae 100644
  				t_insert(targetLines, { line = "{tags:" .. table.concat(mod.modTags, ",") .. "}" .. modLine })
  			else
  				t_insert(targetLines, { line = modLine })
-@@ -3486,7 +3531,9 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3486,7 +3545,9 @@ function ItemsTabClass:CorruptDisplayItem()
  					local mod = control.list[control.selIndex].mod
  					for _, modLine in ipairs(mod) do
  						modLine = (currentModType == "ScourgeUpside" and "{scourge}" or "") .. modLine
@@ -1128,7 +1230,7 @@ index 4c40b33..210ceae 100644
  							t_insert(newImplicit, { line = "{tags:" .. table.concat(mod.modTags, ",") .. "}" .. modLine })
  						else
  							t_insert(newImplicit, { line = modLine })
-@@ -3560,7 +3607,7 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3560,7 +3621,7 @@ function ItemsTabClass:CorruptDisplayItem()
  	end
  	controls.implicits = new("ButtonControl"):ButtonControl({ "TOPLEFT", nil, "TOPLEFT" }, { 5, 5, 80, 20 }, "Implicits",
  		function()
@@ -1137,7 +1239,7 @@ index 4c40b33..210ceae 100644
  			local canChangeImplicits = currentModType ~= "Corrupted" or not self.displayItem.implicitsCannotBeChanged
  			setImplicitControlsShown(implicitNum, canChangeImplicits)
  			for _, i in ipairs(shownExplicits) do
-@@ -3615,8 +3662,8 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3615,8 +3676,8 @@ function ItemsTabClass:CorruptDisplayItem()
  			else
  				buildImplicitList(value)
  				currentModType = value
@@ -1148,7 +1250,7 @@ index 4c40b33..210ceae 100644
  			end
  			if controls.sort then
  				applySort(controls.sort.list[controls.sort.selIndex].stat)
-@@ -3644,6 +3691,9 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3644,6 +3705,9 @@ function ItemsTabClass:CorruptDisplayItem()
  				for _, line in ipairs(value.mod) do
  					tooltip:AddLine(16, "^7" .. line)
  				end
@@ -1158,7 +1260,7 @@ index 4c40b33..210ceae 100644
  				self:AddModComparisonTooltip(tooltip, value.mod, true)
  			end
  		end
-@@ -3798,7 +3848,7 @@ function ItemsTabClass:AddCustomModifierToDisplayItem()
+@@ -3798,7 +3862,7 @@ function ItemsTabClass:AddCustomModifierToDisplayItem()
  			for i, craft in ipairs(self.build.data.masterMods) do
  				if craft.types[self.displayItem.type] and not excludeGroups[craft.group] then
  					t_insert(modList, {
@@ -1167,7 +1269,7 @@ index 4c40b33..210ceae 100644
  						mod = craft,
  						type = "crafted",
  						affixType = craft.type,
-@@ -3819,7 +3869,7 @@ function ItemsTabClass:AddCustomModifierToDisplayItem()
+@@ -3819,7 +3883,7 @@ function ItemsTabClass:AddCustomModifierToDisplayItem()
  				local mod = self.displayItem.affixes[modId]
  				if mod then
  					t_insert(modList, {
@@ -1176,7 +1278,7 @@ index 4c40b33..210ceae 100644
  						mod = mod,
  						type = "custom",
  						essence = essence,
-@@ -4090,7 +4140,8 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+@@ -4090,7 +4154,8 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
  			end)
  		end
  	end
@@ -1186,7 +1288,7 @@ index 4c40b33..210ceae 100644
  		local item = new("Item"):Item(self.displayItem:BuildRaw())
  		item.id = self.displayItem.id
  		item.crucibleModLines = { }
-@@ -4101,6 +4152,9 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+@@ -4101,6 +4166,9 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
  			modList[4][controls.modSelectNode4.selIndex],
  			modList[5][controls.modSelectNode5.selIndex],
  		}
@@ -1196,7 +1298,7 @@ index 4c40b33..210ceae 100644
  		for _, nodeMod in ipairs(listMod) do
  			if nodeMod ~= "None" then
  				for index, line in ipairs(nodeMod.mod) do
-@@ -4108,7 +4162,7 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+@@ -4108,7 +4176,7 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
  				end
  			end
  		end
@@ -1205,7 +1307,7 @@ index 4c40b33..210ceae 100644
  		return item
  	end
  	-- set up name map to know what modLines the item has as we build the mods out
-@@ -4116,6 +4170,71 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+@@ -4116,6 +4184,71 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
  		itemModMap[mod.line] = true
  	end
  	buildCrucibleMods()
@@ -1277,7 +1379,7 @@ index 4c40b33..210ceae 100644
  	local y = 45
  	for i = 1,5 do
  		controls["modSelectNode"..i.."Label"] = new("LabelControl"):LabelControl({"TOPRIGHT",nil,"TOPLEFT"}, {95, y, 0, 16}, "^7Node "..i..":")
-@@ -4126,11 +4245,55 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+@@ -4126,11 +4259,55 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
  				for _, line in ipairs(value.mod) do
  					tooltip:AddLine(16, "^7"..checkLineForAllocates(line, self.build.spec.nodes))
  				end
@@ -1334,7 +1436,7 @@ index 4c40b33..210ceae 100644
  	-- populate dropdowns with item mods
  	for nodeId, defaultOrder in pairs(nodeSelections) do
  		for index, mod in pairs(modList[nodeId]) do
-@@ -4410,11 +4573,12 @@ function ItemsTabClass:AddItemTooltip(tooltip, item, slot, dbMode, maxWidth)
+@@ -4410,11 +4587,12 @@ function ItemsTabClass:AddItemTooltip(tooltip, item, slot, dbMode, maxWidth)
  	end
  	self:SetTooltipHeaderInfluence(tooltip, item)
  	-- Item name
@@ -1362,6 +1464,109 @@ index cbbb327..7741200 100644
  	end
  end
  
+diff --git a/src/Data/EnchantmentRing.lua b/src/Data/EnchantmentRing.lua
+new file mode 100644
+index 0000000..fb3d57d
+--- /dev/null
++++ b/src/Data/EnchantmentRing.lua
+@@ -0,0 +1,97 @@
++-- The enchantments of rings, with the two oils that give them. All pairs of oils are in here.
++-- From the "Anoint Rings" table on poedb.tw/us/Oil
++-- Item data (c) Grinding Gear Games
++
++return {
++	{ "Your Chilling Towers deal 25% increased Damage", oils = { "Clear", "Clear" } },
++	{ "Your Freezebolt Towers deal 25% increased Damage", oils = { "Clear", "Sepia" } },
++	{ "Your Glacial Cage Towers have 25% increased Duration", oils = { "Sepia", "Sepia" } },
++	{ "Your Fireball Towers deal 25% increased Damage", oils = { "Clear", "Amber" } },
++	{ "Your Flamethrower Towers deal 25% increased Damage", oils = { "Sepia", "Amber" } },
++	{ "Your Meteor Towers deal 25% increased Damage", oils = { "Clear", "Verdant" } },
++	{ "Minions summoned by Your Summoning Towers have 25% increased Damage", oils = { "Sepia", "Verdant" } },
++	{ "Minions summoned by Your Scout Towers have 25% increased Damage", oils = { "Amber", "Amber" } },
++	{ "Minions summoned by Your Sentinel Towers have 25% increased Damage", oils = { "Clear", "Teal" } },
++	{ "Your Shock Nova Towers deal 25% increased Damage", oils = { "Amber", "Verdant" } },
++	{ "Your Lightning Storm Towers deal 25% increased Damage", oils = { "Sepia", "Teal" } },
++	{ "Your Arc Towers deal 25% increased Damage", oils = { "Verdant", "Verdant" } },
++	{ "Your Seismic Towers deal 25% increased Damage", oils = { "Amber", "Teal" } },
++	{ "Your Temporal Towers have 25% increased Effect", oils = { "Clear", "Azure" } },
++	{ "Your Stone Gaze Towers have 25% increased Duration", oils = { "Verdant", "Teal" } },
++	{ "Your Empowering Towers have 25% increased Effect", oils = { "Sepia", "Azure" } },
++	{ "Your Imbuing Towers have 25% increased Effect", oils = { "Amber", "Azure" } },
++	{ "Your Smothering Towers have 25% increased Effect", oils = { "Teal", "Teal" } },
++	{ "Your Chilling Towers have 25% increased Range", oils = { "Verdant", "Azure" } },
++	{ "Your Freezebolt Towers have 25% increased Range", oils = { "Clear", "Violet" } },
++	{ "Your Glacial Cage Towers have 25% increased Range", oils = { "Teal", "Azure" } },
++	{ "Your Fireball Towers have 25% increased Range", oils = { "Sepia", "Violet" } },
++	{ "Your Flamethrower Towers have 25% increased Range", oils = { "Amber", "Violet" } },
++	{ "Your Meteor Towers have 25% increased Range", oils = { "Verdant", "Violet" } },
++	{ "Your Summoning Towers have 25% increased Range", oils = { "Azure", "Azure" } },
++	{ "Your Scout Towers have 25% increased Range", oils = { "Teal", "Violet" } },
++	{ "Your Sentinel Towers have 25% increased Range", oils = { "Azure", "Violet" } },
++	{ "Your Shock Nova Towers have 25% increased Range", oils = { "Clear", "Crimson" } },
++	{ "Your Lightning Storm Towers have 25% increased Range", oils = { "Sepia", "Crimson" } },
++	{ "Your Arc Towers have 25% increased Range", oils = { "Amber", "Crimson" } },
++	{ "Your Chilling Towers have 25% increased effect of Chill", oils = { "Violet", "Violet" } },
++	{ "Your Freezebolt Tower deal full damage to Cold Enemies", oils = { "Verdant", "Crimson" } },
++	{ "Your Glacial Cage Towers have 20% increased Cooldown Recovery Rate", oils = { "Teal", "Crimson" } },
++	{ "Your Fireball Towers have 15% increased Cast Speed", oils = { "Azure", "Crimson" } },
++	{ "Your Flamethrower Towers deal full damage to Fire Enemies", oils = { "Violet", "Crimson" } },
++	{ "Your Meteor Towers always Stun", oils = { "Crimson", "Crimson" } },
++	{ "Your Seismic Towers have 25% increased Range", oils = { "Clear", "Black" } },
++	{ "Your Temporal Towers have 25% increased Range", oils = { "Sepia", "Black" } },
++	{ "Your Stone Gaze Cage Towers have 25% increased Range", oils = { "Amber", "Black" } },
++	{ "Your Empowering Towers have 25% increased Range", oils = { "Verdant", "Black" } },
++	{ "Your Imbuing Towers have 25% increased Range", oils = { "Teal", "Black" } },
++	{ "Your Smothering Towers have 25% increased Range", oils = { "Azure", "Black" } },
++	{ "Your Chilling Towers have 25% increased Duration", oils = { "Violet", "Black" } },
++	{ "Your Freezebolt Towers fire 2 additional Projectiles", oils = { "Crimson", "Black" } },
++	{ "Enemies inside Glacial Cage take 10% increased Damage", oils = { "Clear", "Opalescent" } },
++	{ "Your Fireball Towers fire an additional 2 Projectiles", oils = { "Sepia", "Opalescent" } },
++	{ "Your Flamethrower Towers have 15% increased Cast Speed", oils = { "Amber", "Opalescent" } },
++	{ "Your Meteor Towers drop 1 additional Meteors", oils = { "Verdant", "Opalescent" } },
++	{ "Minions summoned by Your Summoning Towers have 25% increased Movement Speed", oils = { "Teal", "Opalescent" } },
++	{ "Minions summoned by Your Scout Towers have 25% increased Movement Speed", oils = { "Azure", "Opalescent" } },
++	{ "Minions summoned by Your Sentinel Towers have 25% increased Movement Speed", oils = { "Violet", "Opalescent" } },
++	{ "Your Shock Nova Towers deal full damage to Lightning Enemies", oils = { "Crimson", "Opalescent" } },
++	{ "Your Lightning Storm Towers have 25% reduced Impact Delay", oils = { "Black", "Black" } },
++	{ "Your Arc Towers repeats 1 additional Times", oils = { "Clear", "Silver" } },
++	{ "Your Seismic Towers have 25% increased Stun Duration", oils = { "Sepia", "Silver" } },
++	{ "Your Temporal Towers effects decay 25% slower", oils = { "Amber", "Silver" } },
++	{ "Your Stone Gaze Towers have 20% increased Cooldown Recovery Rate", oils = { "Verdant", "Silver" } },
++	{ "Minions summoned by Your Summoning Towers have 50% increased Life", oils = { "Teal", "Silver" } },
++	{ "Your Scout Towers summon an additional minion", oils = { "Azure", "Silver" } },
++	{ "Minions summoned by Your Sentinel Towers have 50% increased Life", oils = { "Black", "Opalescent" } },
++	{ "Your Empowering Towers also grant 20% increased Cast Speed", oils = { "Violet", "Silver" } },
++	{ "Your Imbuing Towers also grant 50% increased Critical Strike Chance", oils = { "Crimson", "Silver" } },
++	{ "Your Smothering Towers also grant 20% reduced Movement Speed", oils = { "Opalescent", "Opalescent" } },
++	{ "Your Shock Nova Towers have 25% increased effect of Shock", oils = { "Clear", "Golden" } },
++	{ "Your Lightning Storm Towers have 25% increased explosion Area of Effect", oils = { "Sepia", "Golden" } },
++	{ "Your Arc Towers have 3 additional chains", oils = { "Amber", "Golden" } },
++	{ "Your Seismic Towers have 1 additional Cascades", oils = { "Verdant", "Golden" } },
++	{ "Your Temporal Towers also grant you 20% increased action speed", oils = { "Teal", "Golden" } },
++	{ "Your Stone Gaze Towers have 20% reduced Petrification Delay", oils = { "Azure", "Golden" } },
++	{ "Your Empowering Towers also grant 25% increased Damage", oils = { "Black", "Silver" } },
++	{ "Your Imbuing Towers also grant 50% increased Damage", oils = { "Violet", "Golden" } },
++	{ "Your Smothering Towers also grant 10% reduced Damage", oils = { "Crimson", "Golden" } },
++	{ "Your Chilling Towers freeze enemies for 0.2 seconds while they are affected by chilling beams", oils = { "Opalescent", "Silver" } },
++	{ "Your Shock Nova Towers repeats 2 additional Times/Your Shock Nova Towers have 30% increased area of effect per repeat", oils = { "Black", "Golden" } },
++	{ "Your Summoning Towers summon 2 additional Minions", oils = { "Silver", "Silver" } },
++	{ "Your Fireball Towers fire an additional 8 Projectiles/Your Fireball Towers Projectiles fire in a circle", oils = { "Opalescent", "Golden" } },
++	{ "Your Seismic Towers have 100% increased length and range of Cascades", oils = { "Silver", "Golden" } },
++	{ "All Towers in range of your Empowering Towers have 50% chance to deal Double Damage", oils = { "Golden", "Golden" } },
++	{ "Your Smothering Towers also grant 10% chance to be Frozen, Shocked and Ignited", oils = { "Clear", "Indigo" } },
++	{ "Your Flamethrower Towers have 20% chance to inflict Scorch", oils = { "Sepia", "Indigo" } },
++	{ "Your Arc Towers have 20% chance to inflict Sap", oils = { "Amber", "Indigo" } },
++	{ "Your Freezebolt Towers have 20% chance to inflict Brittle", oils = { "Verdant", "Indigo" } },
++	{ "Your Temporal Towers also grant Stun Immunity", oils = { "Teal", "Indigo" } },
++	{ "Your Imbuing Towers also grant Onslaught", oils = { "Azure", "Indigo" } },
++	{ "Minions summoned by Your Sentinel Towers Leech 2% of Damage as Life", oils = { "Indigo", "Indigo" } },
++	{ "Your Meteor Towers create Burning Ground for 3 seconds on Hit", oils = { "Indigo", "Violet" } },
++	{ "Enemies Petrified by Your Stone Gaze Towers take 10% increased Damage", oils = { "Indigo", "Crimson" } },
++	{ "Minions summoned by Your Scout Towers inflict Malediction on Hit", oils = { "Indigo", "Black" } },
++	{ "Cages created by Your Glacial Cage Towers are 20% larger", oils = { "Indigo", "Opalescent" } },
++	{ "Your Lightning Storm Towers create Storms centred on Enemies", oils = { "Indigo", "Silver" } },
++	{ "Your Towers deal 10% increased Damage per Type of Tower Active", oils = { "Indigo", "Golden" } },
++}
 diff --git a/src/Data/SynthesisImplicits.lua b/src/Data/SynthesisImplicits.lua
 new file mode 100644
 index 0000000..71bcaa5
@@ -3082,18 +3287,33 @@ index b324c47..a028345 100644
  	end
  	main:OpenPopup(710, popupHeight, "Add Implicit to Item", controls, "save", sourceList[controls.source.selIndex].sourceId == "CUSTOM" and "custom")
 diff --git a/src/Modules/Data.lua b/src/Modules/Data.lua
-index d3aa27f..3760e99 100644
+index d3aa27f..0615272 100644
 --- a/src/Modules/Data.lua
 +++ b/src/Modules/Data.lua
-@@ -681,6 +681,7 @@ data.enchantments = {
+@@ -635,6 +635,7 @@ data.enchantmentSource = {
+ 	{ name = "RUNESMITH", label = "Runecraft Bench" },
+ 	{ name = "HEIST", label = "Heist" },
+ 	{ name = "HARVEST", label = "Harvest" },
++	{ name = "BLIGHT", label = "Oils (Blight)" },
+ 	{ name = "DEDICATION", label = "Dedication to the Goddess" },
+ 	{ name = "ENDGAME", label = "Eternal Labyrinth" },
+ 	{ name = "MERCILESS", label = "Merciless Labyrinth" },
+@@ -681,6 +682,14 @@ data.enchantments = {
  	["Weapon"] = LoadModule("Data/EnchantmentWeapon"),
  	["UtilityFlask"] = LoadModule("Data/EnchantmentFlask"),
  }
++data.enchantments["Ring"] = { ["BLIGHT"] = { } }
++-- the names of the oils by enchantment
++data.ringEnchantmentOils = { }
++for _, enchantment in ipairs(LoadModule("Data/EnchantmentRing")) do
++	t_insert(data.enchantments["Ring"]["BLIGHT"], enchantment[1])
++	data.ringEnchantmentOils[enchantment[1]] = enchantment.oils
++end
 +data.synthesisImplicits = LoadModule("Data/SynthesisImplicits")
  
  -- combined table of many mod categories
  data.itemMods.Item = {}
-@@ -859,6 +860,21 @@ data.vestigialUniqueBaseTypes = {
+@@ -859,6 +868,21 @@ data.vestigialUniqueBaseTypes = {
  	Gloves = true,
  	Boots = true,
  	Shield = true,
@@ -3115,7 +3335,7 @@ index d3aa27f..3760e99 100644
  }
  -- map from mod ID to what item it *should* come from
  ---@type table<string, string>
-@@ -869,6 +885,44 @@ for k, v in pairs(data.vestigialModMappings) do
+@@ -869,6 +893,44 @@ for k, v in pairs(data.vestigialModMappings) do
  	-- 	assert(v[1], "Data/Vestigial is malformed")
  	-- end
  end
@@ -3160,7 +3380,7 @@ index d3aa27f..3760e99 100644
  -- Cluster jewel data
  data.clusterJewels = LoadModule("Data/ClusterJewels")
  
-@@ -1249,6 +1303,54 @@ LoadModule("Data/Bases/wickerman")(data.itemBases)
+@@ -1249,6 +1311,54 @@ LoadModule("Data/Bases/wickerman")(data.itemBases)
  ---@field name string
  ---@field base ItemBase
  
@@ -3215,7 +3435,7 @@ index d3aa27f..3760e99 100644
  ---@type table<string, ItemBaseEntry[]>
  -- Build lists of item bases, separated by type
  data.itemBaseLists = {}
-@@ -1260,7 +1362,8 @@ for name, base in pairs(data.itemBases) do
+@@ -1260,7 +1370,8 @@ for name, base in pairs(data.itemBases) do
  		end
  		data.itemBaseLists[type] = data.itemBaseLists[type] or { }
  		local label = name:gsub(" %(.+%)","")
