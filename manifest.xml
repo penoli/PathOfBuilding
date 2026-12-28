@@ -160,7 +160,7 @@
 	<File name="Classes/GemSelectControl.lua" part="program" sha1="8abba6f93111c424f7d0bdcfd3bb16a20e90228e" />
 	<File name="Classes/GemTooltip.lua" part="program" sha1="aa0ce7d2eb619fc6b6e55aec9767320bee187343" />
 	<File name="Classes/ImportTab.lua" part="program" sha1="dfce9256337d581fe45d684faf50352b05ec622e" />
-	<File name="Classes/Item.lua" part="program" sha1="f40675445f8f1862aa3843a8e5ef5591f9151a85" />
+	<File name="Classes/Item.lua" part="program" sha1="6ccc98e0e4174f8a88073d8d792a18ecfe0ff301" />
 	<File name="Classes/ItemDBControl.lua" part="program" sha1="e28b3ec9c449a701ec80ac44117c2ac81bfdfc7a" />
 	<File name="Classes/ItemListControl.lua" part="program" sha1="b1f45c7b33044dc6dfe12f98a24eb1ee365f4b7e" />
 	<File name="Classes/ItemSetListControl.lua" part="program" sha1="1c4c0ea4fd5105a865ba1677618022cbb485a8c8" />
@@ -399,7 +399,7 @@
 	<File name="GameVersions.lua" part="program" sha1="a476a52da1bf25bbb6978bee2b92dd1d5a3047c4" />
 	<File name="Launch.lua" part="program" sha1="08bb3ec56a37dedc6ea8334d82bcb124e425ca09" />
 	<File name="LaunchServer.lua" part="program" sha1="f15bdfbedaf887e19556490dce49b720f8365379" />
-	<File name="Modules/AddImplicitPopup.lua" part="program" sha1="0afaaa1fb29eb6d979d7b0b47d141fc1bd8e0491" />
+	<File name="Modules/AddImplicitPopup.lua" part="program" sha1="d8f722e05aef752c13acd4060632b36e2f3a5385" />
 	<File name="Modules/Build.lua" part="program" sha1="4bd82f220d5e69e1658e2d8605a3595db2fb624b" />
 	<File name="Modules/BuildDisplayStats.lua" part="program" sha1="ffc4da3b13c3d50f3580b452622429f0bd7e70ab" />
 	<File name="Modules/BuildList.lua" part="program" sha1="daa0c88f606ade9687f037b6e99c9cec2904200e" />
@@ -422,7 +422,7 @@
 	<File name="Modules/ConfigModBrowser.lua" part="program" sha1="6c32488700943decebee20dc939d8a2bde291bb0" />
 	<File name="Modules/ConfigOptions.lua" part="program" sha1="b1260055a96e56979dfdd6fa617cfa54b70f10c4" />
 	<File name="Modules/ConfigVisibility.lua" part="program" sha1="ad4a825bfe36dc94dca1ac7033d815110fd46d3c" />
-	<File name="Modules/Data.lua" part="program" sha1="af5c9df56d1c1c030d2688477b2163c3197f8327" />
+	<File name="Modules/Data.lua" part="program" sha1="2a1b4ac9272b85e7cd94679962a8dee61dbc3c09" />
 	<File name="Modules/DataAbyssJewelLookUpTableHelper.lua" part="program" sha1="c95c4e8af0e9ab9c2abec801e5a279952754cf05" />
 	<File name="Modules/DataJewelFileLoader.lua" part="program" sha1="b8ec2fa593a005bbd9d46a858aa122eafd13cf77" />
 	<File name="Modules/DataLegionLookUpTableHelper.lua" part="program" sha1="40ed81537142296d67827de9f25930f2daac8ccf" />
@@ -1460,4 +1460,5 @@
 	<File name="TreeData/VaalJewelCircle2.png" part="tree" sha1="facc5d2fea2f0027d09fdb6e4692f9f298aff293" />
 	<File name="TreeData/VerdantOil.png" part="tree" sha1="97e77b6e96accf440c17a81d622bf629b8c78fe7" />
 	<File name="TreeData/VioletOil.png" part="tree" sha1="1e9e4f0683a5156c27cb7ddafada8bed877e1c25" />
+	<File name="Data/SynthesisImplicits.lua" part="program" sha1="801c4dd732c204ec4046c3dd2909eac409647de9" />
 </PoBVersion>

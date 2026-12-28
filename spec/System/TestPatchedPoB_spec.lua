@@ -153,4 +153,154 @@ describe("TestPatchedPoB", function()
 		assert.is_truthy(raw:find("Your Travel Skills Critically Strike once every 3 uses", 1, true))
 		assert.is_nil(raw:find("(Mercenary)", 1, true))
 	end)
+
+	describe("synthesis implicits", function()
+		local addImplicit = require("Modules.AddImplicitPopup")
+
+		local function openPopup(raw)
+			itemsTab:SetDisplayItem(new("Item"):Item(raw))
+			addImplicit.AddImplicitToDisplayItem(itemsTab, itemsTab.displayItem)
+			return main.popups[1].controls
+		end
+
+		local function selectSource(controls, name)
+			for index, source in ipairs(controls.source.list) do
+				if source.label == name then
+					controls.source:SetSel(index)
+					return true
+				end
+			end
+			return false
+		end
+
+		local function offersSynthesis(raw)
+			local offered = selectSource(openPopup(raw), "Synthesis")
+			main:ClosePopup()
+			return offered
+		end
+
+		-- selects a modifier by the text of one of its tiers
+		local function selectMod(controls, text)
+			assert.is_true(selectSource(controls, "Synthesis"))
+			for groupIndex, group in ipairs(controls.modGroupSelect.list) do
+				controls.modGroupSelect:SetSel(groupIndex)
+				for modIndex, listMod in ipairs(controls.modSelect.list) do
+					if listMod.label == text then
+						controls.modSelect:SetSel(modIndex)
+						return
+					end
+				end
+			end
+			error("not found: " .. text)
+		end
+
+		local function addMod(raw, text)
+			local controls = openPopup(raw)
+			selectMod(controls, text)
+			assert.is_true(controls.save:IsEnabled())
+			controls.save.onClick()
+			return itemsTab.displayItem
+		end
+
+		local function hasMod(baseName, text)
+			for _, listMod in ipairs(addImplicit.GetSynthesisMods(new("Item"):Item("Rarity: RARE\nX\n" .. baseName))) do
+				if listMod.label == text then
+					return true
+				end
+			end
+			return false
+		end
+
+		it("only uses modifiers and item classes that exist", function()
+			local itemClasses = { ["Abyss Jewel"] = true }
+			for _, base in pairs(data.itemBases) do
+				itemClasses[base.type] = true
+				itemClasses[base.subType or base.type] = true
+			end
+			for _, list in ipairs({ "synthesised", "corrupted" }) do
+				for id, classes in pairs(data.synthesisImplicits[list]) do
+					assert.is_truthy(data.itemMods.Synthesis[id], id)
+					for _, itemClass in ipairs(classes) do
+						assert.is_true(itemClasses[itemClass], itemClass)
+					end
+				end
+			end
+			for title in pairs(data.synthesisImplicits.uniques) do
+				assert.is_truthy(main.uniqueDB.byTitle[title], title)
+			end
+		end)
+
+		it("has modifiers for every kind of equipment, and only its own", function()
+			for _, baseName in ipairs({ "Onyx Amulet", "Leather Belt", "Ruby Ring", "Spike-Point Arrow Quiver", "Assassin's Mitts",
+				"Titan Greaves", "Lion Pelt", "Astral Plate", "Titanium Spirit Shield", "Thicket Bow", "Imbued Wand", "Maelstrom Staff",
+				"Void Sceptre", "Cobalt Jewel", "Searching Eye Jewel" }) do
+				assert.is_true(#addImplicit.GetSynthesisMods(new("Item"):Item("Rarity: RARE\nX\n" .. baseName)) > 100, baseName)
+			end
+			assert.is_true(hasMod("Titan Greaves", "(5-6)% increased Movement Speed"))
+			assert.is_false(hasMod("Assassin's Mitts", "(5-6)% increased Movement Speed"))
+			assert.is_true(hasMod("Titan Greaves", "+(8-10) to maximum Life"))
+			assert.is_false(hasMod("Ruby Ring", "+(8-10) to maximum Life"))
+			assert.is_true(hasMod("Cobalt Jewel", "+(3-4) to maximum Life"))
+			assert.is_false(hasMod("Titan Greaves", "+(3-4) to maximum Life"))
+			-- cluster jewels have the same ones as other jewels
+			assert.are.same(addImplicit.GetSynthesisMods(new("Item"):Item("Rarity: RARE\nX\nCobalt Jewel")),
+				addImplicit.GetSynthesisMods(new("Item"):Item("Rarity: RARE\nX\nLarge Cluster Jewel")))
+		end)
+
+		it("is only offered on items that can be synthesised", function()
+			assert.is_true(offersSynthesis("Rarity: RARE\nX\nTitan Greaves"))
+			assert.is_false(offersSynthesis("Rarity: RARE\nX\nTitan Greaves\nShaper Item"))
+			assert.is_false(offersSynthesis("Rarity: RARE\nX\nTitan Greaves\nImplicits: 0\n{fractured}+85 to maximum Life"))
+			assert.is_true(offersSynthesis(main.uniqueDB.byTitle["nebulis"]:BuildRaw()))
+			assert.is_false(offersSynthesis(main.uniqueDB.byTitle["headhunter"]:BuildRaw()))
+		end)
+
+		it("replaces the implicit of the base, and allows three different modifiers", function()
+			local item = addMod("Rarity: RARE\nX\nRuby Ring\nImplicits: 1\n+25% to Fire Resistance", "+(9-11) to Strength")
+			assert.is_true(item.synthesised)
+			assert.are.equals(1, #item.implicitModLines)
+			-- another tier replaces the first one
+			item = addMod(item:BuildRaw(), "+(12-14) to Strength")
+			assert.are.equals(1, #item.implicitModLines)
+			assert.is_truthy(item.implicitModLines[1].line:find("(12-14) to Strength", 1, true))
+			item = addMod(item:BuildRaw(), "+(9-11) to Dexterity")
+			item = addMod(item:BuildRaw(), "+(9-11) to Intelligence")
+			assert.are.equals(3, #item.implicitModLines)
+			local controls = openPopup(item:BuildRaw())
+			selectMod(controls, "+(12-14) to Intelligence")
+			assert.is_true(controls.save:IsEnabled())
+			selectMod(controls, "(10-11)% increased Damage")
+			assert.is_false(controls.save:IsEnabled())
+			main:ClosePopup()
+		end)
+
+		it("keeps the enchantments of cluster jewels", function()
+			for _, baseName in ipairs({ "Small Cluster Jewel", "Medium Cluster Jewel", "Large Cluster Jewel" }) do
+				local jewel = data.clusterJewels.jewels[baseName]
+				local skillId = next(jewel.skills)
+				itemsTab:SetDisplayItem(new("Item"):Item("Rarity: RARE\nX\n" .. baseName .. "\nCrafted: true\nCluster Jewel Skill: " .. skillId
+					.. "\nCluster Jewel Node Count: " .. jewel.maxNodes))
+				local before = itemsTab.displayItem
+				assert.is_true(#before.enchantModLines > 0, baseName)
+				local item = addMod(before:BuildRaw(), "+(3-4) to maximum Life")
+				item = addMod(item:BuildRaw(), "+(5-6) to maximum Life")
+				item = new("Item"):Item(item:BuildRaw())
+				assert.is_true(item.synthesised)
+				assert.are.equals(1, #item.implicitModLines)
+				assert.are.equals(#before.enchantModLines, #item.enchantModLines)
+				for index, modLine in ipairs(before.enchantModLines) do
+					assert.are.equals(modLine.line, item.enchantModLines[index].line)
+				end
+				assert.are.equals(skillId, item.clusterJewelSkill)
+				assert.are.equals(jewel.maxNodes, item.clusterJewelNodeCount)
+				assert.are.same(before.jewelData.clusterJewelSkill, item.jewelData.clusterJewelSkill)
+				assert.is_truthy(item.jewelData.clusterJewelValid, baseName)
+			end
+		end)
+
+		it("keeps items synthesised when they are saved", function()
+			local item = new("Item"):Item(new("Item"):Item("Rarity: RARE\nX\nRuby Ring\nSynthesised Item"):BuildRaw())
+			assert.is_true(item.synthesised)
+		end)
+	end)
 end)

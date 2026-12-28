@@ -681,6 +681,7 @@ data.enchantments = {
 	["Weapon"] = LoadModule("Data/EnchantmentWeapon"),
 	["UtilityFlask"] = LoadModule("Data/EnchantmentFlask"),
 }
+data.synthesisImplicits = LoadModule("Data/SynthesisImplicits")
 
 -- combined table of many mod categories
 data.itemMods.Item = {}

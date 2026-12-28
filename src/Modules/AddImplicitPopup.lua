@@ -51,6 +51,101 @@ function M.GetVestigialMods(displayItem)
 	return list
 end
 
+-- an item can have at most this many synthesis implicits
+local maxSynthesisImplicits = 3
+
+-- Returns the line without its values, which is the same for all tiers of a modifier
+local function getLineWithoutValues(line)
+	return (line:gsub("%(%-?[%d%.]+%-%-?[%d%.]+%)", "#"):gsub("%d+%.?%d*", "#"))
+end
+
+-- Whether the item can be synthesised. Synthesised items can't be influenced or fractured
+---@param item Item
+function M.CanBeSynthesised(item)
+	if item.rarity == "UNIQUE" or item.rarity == "RELIC" then
+		return data.synthesisImplicits.uniques[item.title and item.title:lower() or ""] or false
+	end
+	for _, influence in ipairs(itemLib.influenceInfo.all) do
+		if item[influence.key] then
+			return false
+		end
+	end
+	for _, modLine in ipairs(item.explicitModLines) do
+		if modLine.fractured then
+			return false
+		end
+	end
+	return not item.fractured
+end
+
+-- Lists the synthesis implicits that can be on the given item, from the lowest to the highest tier
+---@param item Item
+function M.GetSynthesisMods(item)
+	local itemClass = item.base.type
+	local subType = item.base.subType
+	if itemClass == "Jewel" and (subType == "Charm" or subType == "Timeless") then
+		return {}
+	elseif itemClass == "Jewel" and subType == "Abyss" then
+		itemClass = "Abyss Jewel"
+	elseif subType == "Rune Dagger" or subType == "Warstaff" then
+		itemClass = subType
+	end
+	local list = {}
+	local seen = {}
+	local function addMods(classesByMod, corrupted)
+		for id, classes in pairs(classesByMod) do
+			if isValueInArray(classes, itemClass) then
+				local mod = data.itemMods.Synthesis[id]
+				t_insert(list, {
+					label = (corrupted and "(Corrupted) " or "") .. table.concat(mod, "/"),
+					mod = mod,
+					type = "synthesis",
+					corrupted = corrupted,
+					id = id,
+				})
+			end
+		end
+	end
+	addMods(data.synthesisImplicits.synthesised, false)
+	addMods(data.synthesisImplicits.corrupted, true)
+	table.sort(list, function(a, b)
+		if a.corrupted ~= b.corrupted then
+			return b.corrupted
+		elseif a.mod.statOrder[1] ~= b.mod.statOrder[1] then
+			return a.mod.statOrder[1] < b.mod.statOrder[1]
+		elseif a.mod.level ~= b.mod.level then
+			return a.mod.level < b.mod.level
+		end
+		return a.id < b.id
+	end)
+	-- some modifiers are in the game more than once, or can come from both synthesising and corrupting
+	local result = {}
+	for _, listMod in ipairs(list) do
+		local text = table.concat(listMod.mod, "/")
+		if not seen[text] then
+			seen[text] = true
+			t_insert(result, listMod)
+		end
+	end
+	return result
+end
+
+-- Returns the index of the implicit that is another tier of the given one, if the item is synthesised
+local function getSameSynthesisImplicit(item, listMod)
+	local text = getLineWithoutValues(listMod.mod[1])
+	for index, modLine in ipairs(item.implicitModLines) do
+		if getLineWithoutValues(modLine.line) == text then
+			return index
+		end
+	end
+end
+
+-- Whether the implicit can be added without having more than the item can have
+local function canAddSynthesisImplicit(item, listMod)
+	return not item.synthesised or #item.implicitModLines < maxSynthesisImplicits
+		or getSameSynthesisImplicit(item, listMod) ~= nil
+end
+
 -- Opens the custom Implicit popup
 ---@param itemsTab ItemsTab
 ---@param displayItem Item
@@ -161,6 +256,18 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
 				t_insert(modList, { listMod })
 				t_insert(modGroups, listMod)
 			end
+		elseif sourceId == "SYNTHESIS" then
+			for _, listMod in ipairs(M.GetSynthesisMods(displayItem)) do
+				local groupLabel = getLineWithoutValues(listMod.label)
+				local group = groupIndexes[groupLabel]
+				if not group then
+					t_insert(modList, {})
+					group = { label = groupLabel, mod = listMod.mod, type = listMod.type, modListIndex = #modList }
+					t_insert(modGroups, group)
+					groupIndexes[groupLabel] = group
+				end
+				t_insert(modList[group.modListIndex], listMod)
+			end
 		end
 		setDefaultSortOrder()
 	end
@@ -190,6 +297,9 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
 			end
 		end
 	end
+	if M.CanBeSynthesised(displayItem) and M.GetSynthesisMods(displayItem)[1] then
+		t_insert(sourceList, { label = "Synthesis", sourceId = "SYNTHESIS" })
+	end
 	t_insert(sourceList, { label = "Custom", sourceId = "CUSTOM" })
 	buildMods(sourceList[1].sourceId)
 	---Applies a candidate listMod to the item, mirroring the mutation addModifier()
@@ -212,6 +322,19 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
 			end
 		elseif listMod.type == "vestigial" then
 			item.implicitModLines = {}
+		elseif listMod.type == "synthesis" then
+			if not item.synthesised then
+				-- synthesising an item replaces the implicits of the base
+				item.implicitModLines = {}
+				item.synthesised = true
+			end
+			if listMod.corrupted then
+				item.corrupted = true
+			end
+			local index = getSameSynthesisImplicit(item, listMod)
+			if index then
+				table.remove(item.implicitModLines, index)
+			end
 		end
 		for _, line in ipairs(listMod.mod) do
 			local modLine = { line = line, modTags = listMod.mod.modTags }
@@ -319,6 +442,24 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
 		item:BuildAndParseRaw()
 		return item
 	end
+	local function getSelectedMod()
+		return modList[modGroups[controls.modGroupSelect.selIndex].modListIndex][controls.modSelect.selIndex]
+	end
+	-- Shows what the item gains from the synthesis implicit, compared to its current implicits
+	local function addSynthesisComparison(tooltip, listMod)
+		if not canAddSynthesisImplicit(displayItem, listMod) then
+			return
+		end
+		local item = new("Item"):Item(displayItem:BuildRaw())
+		item.id = displayItem.id
+		applyCandidateMod(item, listMod)
+		item:BuildAndParseRaw()
+		local slotName = itemsTab:GetComparisonSlotNameForItem(displayItem, true)
+		local calcFunc = itemsTab.build.calcsTab:GetMiscCalculator()
+		local outputBase = calcFunc({ repSlotName = slotName, repItem = displayItem })
+		local outputNew = calcFunc({ repSlotName = slotName, repItem = item })
+		itemsTab.build:AddStatComparesToTooltip(tooltip, outputBase, outputNew, "\nAdding this mod will give: ")
+	end
 	controls.sourceLabel = new("LabelControl"):LabelControl({ "TOPRIGHT", nil, "TOPLEFT" }, { 95, 20, 0, 16 }, "^7Source:")
 	controls.source = new("DropDownControl"):DropDownControl({ "TOPLEFT", nil, "TOPLEFT" }, { 100, 20, 150, 18 }, sourceList, function(index, value)
 		if value.sourceId ~= "CUSTOM" then
@@ -374,7 +515,11 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
 			if value.uniqueTitle then
 				tooltip:AddLine(16, "^7Source: " .. colorCodes.UNIQUE .. value.uniqueTitle .. "^7")
 			end
-			itemsTab:AddModComparisonTooltip(tooltip, value.mod, value.type == "vestigial")
+			if value.type == "synthesis" then
+				addSynthesisComparison(tooltip, modList[value.modListIndex][1])
+			else
+				itemsTab:AddModComparisonTooltip(tooltip, value.mod, value.type == "vestigial")
+			end
 		end
 	end
 	controls.modSelectLabel = new("LabelControl"):LabelControl({ "TOPRIGHT", nil, "TOPLEFT" }, { 95, 70, 0, 16 }, "^7Modifier:")
@@ -398,7 +543,11 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
 			if value.uniqueTitle then
 				tooltip:AddLine(16, "^7Source: " .. colorCodes.UNIQUE .. value.uniqueTitle .. "^7")
 			end
-			itemsTab:AddModComparisonTooltip(tooltip, value.mod)
+			if value.type == "synthesis" then
+				addSynthesisComparison(tooltip, value)
+			else
+				itemsTab:AddModComparisonTooltip(tooltip, value.mod)
+			end
 		end
 	end
 	controls.custom = new("EditControl"):EditControl({ "TOPLEFT", nil, "TOPLEFT" }, { 100, 45, 440, 18 })
@@ -409,8 +558,15 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
 		itemsTab:SetDisplayItem(addModifier())
 		main:ClosePopup()
 	end)
+	controls.save.enabled = function()
+		return sourceList[controls.source.selIndex].sourceId ~= "SYNTHESIS" or canAddSynthesisImplicit(displayItem, getSelectedMod())
+	end
 	controls.save.tooltipFunc = function(tooltip)
 		tooltip:Clear()
+		if not controls.save:IsEnabled() then
+			tooltip:AddLine(16, "^7An item can only have " .. maxSynthesisImplicits .. " synthesis implicits.")
+			return
+		end
 		itemsTab:AddItemTooltip(tooltip, addModifier())
 	end
 	controls.close = new("ButtonControl"):ButtonControl({ "BOTTOMLEFT", nil, "BOTTOM" }, { 4, -8, 80, 20 }, "Cancel", function()
