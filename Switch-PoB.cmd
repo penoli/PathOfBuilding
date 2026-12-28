@@ -94,8 +94,13 @@ try {
 
     # Saving the options in Path of Building used to change the branch, which stopped the patched updates
     if ($to -ne $copy.Source -or ($to -eq 'patched' -and $copy.Branch -ne 'patched')) {
-        $running = Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith("$($copy.Folder)\", 'OrdinalIgnoreCase') }
-        if ($running) { throw 'Path of Building is open. Save your build, close it, and run this again.' }
+        while (Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith("$($copy.Folder)\", 'OrdinalIgnoreCase') }) {
+            Write-Host 'Path of Building is open. Save your build and close it.' -ForegroundColor Yellow
+            if ($env:SWITCH_NOPAUSE -or (Read-Host 'Then press Enter to try again, or type N to cancel') -eq 'N') { throw 'Nothing was changed.' }
+        }
+        # It may have changed its files while it was open
+        $copy = Get-Copy $copy.Folder
+        if (-not $copy) { throw 'Path of Building changed while it was open. Run this again.' }
         $text = $copy.Text.Replace($official, $url).Replace($patched, $url) -replace '(<Version[^>]*\sbranch=")[^"]*"', ('${1}' + $branch + '"')
         [IO.File]::WriteAllText($copy.File, $text, (New-Object Text.UTF8Encoding $false))
         Write-Host "Done. Updates now come from the $to version."
