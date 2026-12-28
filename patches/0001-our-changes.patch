@@ -1,9 +1,9 @@
 diff --git a/spec/System/TestPatchedPoB_spec.lua b/spec/System/TestPatchedPoB_spec.lua
 new file mode 100644
-index 0000000..87d2d88
+index 0000000..58e0e05
 --- /dev/null
 +++ b/spec/System/TestPatchedPoB_spec.lua
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,306 @@
 +-- Tests for the changes this patched version makes to Path of Building
 +describe("TestPatchedPoB", function()
 +	local itemsTab
@@ -248,7 +248,9 @@ index 0000000..87d2d88
 +			assert.is_false(hasMod("Ruby Ring", "+(8-10) to maximum Life"))
 +			assert.is_true(hasMod("Cobalt Jewel", "+(3-4) to maximum Life"))
 +			assert.is_false(hasMod("Titan Greaves", "+(3-4) to maximum Life"))
-+			assert.are.same({}, addImplicit.GetSynthesisMods(new("Item"):Item("Rarity: RARE\nX\nLarge Cluster Jewel")))
++			-- cluster jewels have the same ones as other jewels
++			assert.are.same(addImplicit.GetSynthesisMods(new("Item"):Item("Rarity: RARE\nX\nCobalt Jewel")),
++				addImplicit.GetSynthesisMods(new("Item"):Item("Rarity: RARE\nX\nLarge Cluster Jewel")))
 +		end)
 +
 +		it("is only offered on items that can be synthesised", function()
@@ -276,6 +278,30 @@ index 0000000..87d2d88
 +			selectMod(controls, "(10-11)% increased Damage")
 +			assert.is_false(controls.save:IsEnabled())
 +			main:ClosePopup()
++		end)
++
++		it("keeps the enchantments of cluster jewels", function()
++			for _, baseName in ipairs({ "Small Cluster Jewel", "Medium Cluster Jewel", "Large Cluster Jewel" }) do
++				local jewel = data.clusterJewels.jewels[baseName]
++				local skillId = next(jewel.skills)
++				itemsTab:SetDisplayItem(new("Item"):Item("Rarity: RARE\nX\n" .. baseName .. "\nCrafted: true\nCluster Jewel Skill: " .. skillId
++					.. "\nCluster Jewel Node Count: " .. jewel.maxNodes))
++				local before = itemsTab.displayItem
++				assert.is_true(#before.enchantModLines > 0, baseName)
++				local item = addMod(before:BuildRaw(), "+(3-4) to maximum Life")
++				item = addMod(item:BuildRaw(), "+(5-6) to maximum Life")
++				item = new("Item"):Item(item:BuildRaw())
++				assert.is_true(item.synthesised)
++				assert.are.equals(1, #item.implicitModLines)
++				assert.are.equals(#before.enchantModLines, #item.enchantModLines)
++				for index, modLine in ipairs(before.enchantModLines) do
++					assert.are.equals(modLine.line, item.enchantModLines[index].line)
++				end
++				assert.are.equals(skillId, item.clusterJewelSkill)
++				assert.are.equals(jewel.maxNodes, item.clusterJewelNodeCount)
++				assert.are.same(before.jewelData.clusterJewelSkill, item.jewelData.clusterJewelSkill)
++				assert.is_truthy(item.jewelData.clusterJewelValid, baseName)
++			end
 +		end)
 +
 +		it("keeps items synthesised when they are saved", function()
@@ -2401,10 +2427,10 @@ index 0000000..71bcaa5
 +	},
 +}
 diff --git a/src/Modules/AddImplicitPopup.lua b/src/Modules/AddImplicitPopup.lua
-index b324c47..a97022b 100644
+index b324c47..8a90762 100644
 --- a/src/Modules/AddImplicitPopup.lua
 +++ b/src/Modules/AddImplicitPopup.lua
-@@ -15,6 +15,139 @@ local function buildModSortList()
+@@ -15,6 +15,137 @@ local function buildModSortList()
  	return sortList, sortStats
  end
  
@@ -2476,11 +2502,9 @@ index b324c47..a97022b 100644
 +function M.GetSynthesisMods(item)
 +	local itemClass = item.base.type
 +	local subType = item.base.subType
-+	if itemClass == "Jewel" and subType then
-+		-- the game data doesn't tell cluster jewels and charms apart from other jewels, so they are left out
-+		if subType ~= "Abyss" then
-+			return {}
-+		end
++	if itemClass == "Jewel" and (subType == "Charm" or subType == "Timeless") then
++		return {}
++	elseif itemClass == "Jewel" and subType == "Abyss" then
 +		itemClass = "Abyss Jewel"
 +	elseif subType == "Rune Dagger" or subType == "Warstaff" then
 +		itemClass = subType
@@ -2544,7 +2568,7 @@ index b324c47..a97022b 100644
  -- Opens the custom Implicit popup
  ---@param itemsTab ItemsTab
  ---@param displayItem Item
-@@ -25,6 +158,7 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+@@ -25,6 +156,7 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
  	local modGroups = {}
  	local sortList, sortStats = buildModSortList()
  	if not displayItem then return end
@@ -2552,7 +2576,7 @@ index b324c47..a97022b 100644
  	-- these closures should probably be refactored to be outside this function
  	-- at some point
  	local function setDefaultSortOrder()
-@@ -119,57 +253,26 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+@@ -119,57 +251,26 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
  				modGroups[i].label = modList[modGroups[i].modListIndex][1].label:gsub("%([%d%.]+%-[%d%.]+%)", "#"):gsub("[%d%.]+", "#")
  			end
  		elseif sourceId == "VESTIGIAL" then
@@ -2624,7 +2648,7 @@ index b324c47..a97022b 100644
  	if (displayItem.rarity ~= "UNIQUE" and displayItem.rarity ~= "RELIC") and (displayItem.type == "Helmet" or displayItem.type == "Body Armour" or displayItem.type == "Gloves" or displayItem.type == "Boots") then
  		if displayItem.cleansing then
  			t_insert(sourceList, { label = "Searing Exarch", sourceId = "EXARCH" })
-@@ -178,6 +281,27 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+@@ -178,6 +279,27 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
  			t_insert(sourceList, { label = "Eater of Worlds", sourceId = "EATER" })
  		end
  	end
@@ -2652,7 +2676,7 @@ index b324c47..a97022b 100644
  	t_insert(sourceList, { label = "Custom", sourceId = "CUSTOM" })
  	buildMods(sourceList[1].sourceId)
  	---Applies a candidate listMod to the item, mirroring the mutation addModifier()
-@@ -200,6 +324,19 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+@@ -200,6 +322,19 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
  			end
  		elseif listMod.type == "vestigial" then
  			item.implicitModLines = {}
@@ -2672,7 +2696,7 @@ index b324c47..a97022b 100644
  		end
  		for _, line in ipairs(listMod.mod) do
  			local modLine = { line = line, modTags = listMod.mod.modTags }
-@@ -307,6 +444,24 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+@@ -307,6 +442,24 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
  		item:BuildAndParseRaw()
  		return item
  	end
@@ -2697,7 +2721,7 @@ index b324c47..a97022b 100644
  	controls.sourceLabel = new("LabelControl"):LabelControl({ "TOPRIGHT", nil, "TOPLEFT" }, { 95, 20, 0, 16 }, "^7Source:")
  	controls.source = new("DropDownControl"):DropDownControl({ "TOPLEFT", nil, "TOPLEFT" }, { 100, 20, 150, 18 }, sourceList, function(index, value)
  		if value.sourceId ~= "CUSTOM" then
-@@ -362,7 +517,11 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+@@ -362,7 +515,11 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
  			if value.uniqueTitle then
  				tooltip:AddLine(16, "^7Source: " .. colorCodes.UNIQUE .. value.uniqueTitle .. "^7")
  			end
@@ -2710,7 +2734,7 @@ index b324c47..a97022b 100644
  		end
  	end
  	controls.modSelectLabel = new("LabelControl"):LabelControl({ "TOPRIGHT", nil, "TOPLEFT" }, { 95, 70, 0, 16 }, "^7Modifier:")
-@@ -386,7 +545,11 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+@@ -386,7 +543,11 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
  			if value.uniqueTitle then
  				tooltip:AddLine(16, "^7Source: " .. colorCodes.UNIQUE .. value.uniqueTitle .. "^7")
  			end
@@ -2723,7 +2747,7 @@ index b324c47..a97022b 100644
  		end
  	end
  	controls.custom = new("EditControl"):EditControl({ "TOPLEFT", nil, "TOPLEFT" }, { 100, 45, 440, 18 })
-@@ -397,8 +560,15 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+@@ -397,8 +558,15 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
  		itemsTab:SetDisplayItem(addModifier())
  		main:ClosePopup()
  	end)
