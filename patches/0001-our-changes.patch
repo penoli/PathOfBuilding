@@ -1,9 +1,9 @@
 diff --git a/spec/System/TestPatchedPoB_spec.lua b/spec/System/TestPatchedPoB_spec.lua
 new file mode 100644
-index 0000000..e3d6cf5
+index 0000000..d124f21
 --- /dev/null
 +++ b/spec/System/TestPatchedPoB_spec.lua
-@@ -0,0 +1,322 @@
+@@ -0,0 +1,396 @@
 +-- Tests for the changes this patched version makes to Path of Building
 +describe("TestPatchedPoB", function()
 +	local itemsTab
@@ -318,6 +318,80 @@ index 0000000..e3d6cf5
 +				assert.are.same(before.jewelData.clusterJewelSkill, item.jewelData.clusterJewelSkill)
 +				assert.is_truthy(item.jewelData.clusterJewelValid, baseName)
 +			end
++		end)
++
++		describe("sorting", function()
++			local function sortBy(controls, stat)
++				assert.is_true(selectSource(controls, "Synthesis"))
++				for index, sort in ipairs(controls.sort.list) do
++					if sort.stat == stat then
++						controls.sort:SetSel(index)
++						return controls.modGroupSelect.list, controls.modSelect.list
++					end
++				end
++				error("not found: " .. stat)
++			end
++
++			local function equip(raw, slotName)
++				local item = new("Item"):Item(raw)
++				itemsTab:AddItem(item, true)
++				itemsTab.slots[slotName]:SetSelItemId(item.id)
++				build.buildFlag = true
++				runCallback("OnFrame")
++				return item
++			end
++
++			local function openEquipped(item)
++				local copy = new("Item"):Item(item:BuildRaw())
++				copy.id = item.id
++				itemsTab:SetDisplayItem(copy)
++				addImplicit.AddImplicitToDisplayItem(itemsTab, itemsTab.displayItem)
++				return main.popups[1].controls
++			end
++
++			it("uses the slot the item is in", function()
++				equip("Rarity: RARE\nA\nCoral Ring\nImplicits: 0\n+500 to maximum Life", "Ring 1")
++				local ring = equip("Rarity: RARE\nB\nRuby Ring\nImplicits: 0\n+10 to maximum Mana", "Ring 2")
++				local groups = sortBy(openEquipped(ring), "Life")
++				-- the life of the other ring still counts
++				assert.is_true(groups[1].sortValue > build.calcsTab.mainOutput.Life)
++				main:ClosePopup()
++			end)
++
++			it("works for jewels, with and without an empty socket", function()
++				local slot
++				for _, jewelSlot in ipairs(itemsTab.orderedSlots) do
++					local node = jewelSlot.nodeId and build.spec.nodes[jewelSlot.nodeId]
++					if node and node.path and not node.expansionJewel and not node.charmSocket then
++						build.spec:AllocNode(node)
++						slot = jewelSlot
++						break
++					end
++				end
++				build.buildFlag = true
++				runCallback("OnFrame")
++				for _ = 1, 2 do
++					local groups, mods = sortBy(openPopup("Rarity: RARE\nX\nCobalt Jewel"), "Life")
++					assert.is_true(groups[1].sortValue > groups[#groups].sortValue)
++					assert.are.equals("+(5-6) to maximum Life", mods[1].label)
++					main:ClosePopup()
++					equip("Rarity: RARE\nY\nCrimson Jewel", slot.slotName)
++				end
++			end)
++
++			it("lists the highest tier first if the tiers are worth the same", function()
++				local controls = openPopup("Rarity: RARE\nX\nTitan Greaves")
++				sortBy(controls, "Life")
++				for index, group in ipairs(controls.modGroupSelect.list) do
++					if group.label == "+# to maximum Mana" then
++						controls.modGroupSelect:SetSel(index)
++						assert.are.equals("+(25-30) to maximum Mana", controls.modSelect.list[1].label)
++						main:ClosePopup()
++						return
++					end
++				end
++				error("not found")
++			end)
 +		end)
 +
 +		it("keeps items synthesised when they are saved", function()
@@ -689,7 +763,7 @@ index aff11b7..d79f9a1 100644
  end
  
 diff --git a/src/Classes/ItemsTab.lua b/src/Classes/ItemsTab.lua
-index 4c40b33..66a1696 100644
+index 4c40b33..e341465 100644
 --- a/src/Classes/ItemsTab.lua
 +++ b/src/Classes/ItemsTab.lua
 @@ -694,6 +694,7 @@ holding Shift will put it in the second.]])
@@ -794,7 +868,29 @@ index 4c40b33..66a1696 100644
  
  	local calcFunc = self.build.calcsTab:GetMiscCalculator()
  	local outputBase = calcFunc({ repSlotName = slotName, repItem = self.displayItem })
-@@ -3011,7 +3011,7 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
+@@ -2688,11 +2688,19 @@ function ItemsTabClass:GetComparisonSlotNameForItem(item, activeOnly)
+ 		return equippedSlot.slotName
+ 	end
+ 	if item.type == "Jewel" then
++		local usedSlotName
+ 		for _, slot in ipairs(self.orderedSlots) do
+-			if not slot.inactive and slot.selItemId == 0 and slot:IsShown() and self:IsItemValidForSlot(item, slot.slotName) then
+-				return slot.slotName
++			if not slot.inactive and slot:IsShown() and self:IsItemValidForSlot(item, slot.slotName) then
++				if slot.selItemId == 0 then
++					return slot.slotName
++				end
++				usedSlotName = usedSlotName or slot.slotName
+ 			end
+ 		end
++		-- without an empty socket, compare in one that is in use, as nothing changes without a socket
++		if usedSlotName then
++			return usedSlotName
++		end
+ 	end
+ 	local slotName = item:GetPrimarySlot()
+ 	if activeOnly and self.activeItemSet.useSecondWeaponSet and (slotName == "Weapon 1" or slotName == "Weapon 2") then
+@@ -3011,7 +3019,7 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
  				t_insert(item.enchantModLines, self.enchantSlot, { crafted = true, line = line })
  			end
  		end
@@ -803,7 +899,7 @@ index 4c40b33..66a1696 100644
  		return item
  	end
  	local function getSortValue(entry, stat, calcFunc, slotName, useFullDPS)
-@@ -3034,7 +3034,7 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
+@@ -3034,7 +3042,7 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
  			end
  			t_insert(item.enchantModLines, self.enchantSlot, { crafted = true, line = line })
  		end
@@ -812,7 +908,7 @@ index 4c40b33..66a1696 100644
  		local output = calcFunc({ repSlotName = slotName, repItem = item }, useFullDPS)
  		local value = data.powerStatList.GetFromOutput(output, sortStats[stat])
  		entry.sortValues[stat] = value
-@@ -3116,7 +3116,7 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
+@@ -3116,7 +3124,7 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
  	controls.enchantment = new("DropDownControl"):DropDownControl({"TOPLEFT",nil,"TOPLEFT"}, {100, 70, 495, 18}, enchantmentList)
  	controls.enchantment.tooltipFunc = function(tooltip, mode, index)
  		tooltip:Clear()
@@ -821,7 +917,7 @@ index 4c40b33..66a1696 100644
  	end
  	controls.save = new("ButtonControl"):ButtonControl(nil, {-88, 100, 80, 20}, "Enchant", function()
  		self:SetDisplayItem(enchantItem())
-@@ -3312,7 +3312,21 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3312,7 +3320,21 @@ function ItemsTabClass:CorruptDisplayItem()
  		-- Glimpse of Chaos can transform into another helmet while retaining its special implicits.
  		table.insert(sourceList, isGlimpse and 1 or #sourceList + 1, "Glimpse of Chaos")
  	end
@@ -843,7 +939,7 @@ index 4c40b33..66a1696 100644
  	-- the amount of controls created
  	local maxImplicitNum = 5
  	local function buildImplicitList(modType)
-@@ -3328,7 +3342,7 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3328,7 +3350,7 @@ function ItemsTabClass:CorruptDisplayItem()
  				end
  			end
  		else
@@ -852,7 +948,7 @@ index 4c40b33..66a1696 100644
  				if mod.type == modType and self.displayItem:GetModSpawnWeight(mod) > 0 then
  					t_insert(implicitList[modType], { mod = mod })
  				end
-@@ -3380,7 +3394,7 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3380,7 +3402,7 @@ function ItemsTabClass:CorruptDisplayItem()
  			for _, entry in ipairs(implicitList[modType]) do
  				local mod = entry.mod
  				if not selectedGroups[mod.group] or selectedGroups[mod.group].idx == i then
@@ -861,7 +957,7 @@ index 4c40b33..66a1696 100644
  				end
  			end
  		end
-@@ -3403,7 +3417,9 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3403,7 +3425,9 @@ function ItemsTabClass:CorruptDisplayItem()
  		wipeTable(targetLines)
  		for _, modLine in ipairs(mod) do
  			modLine = (currentModType == "ScourgeUpside" and "{scourge}" or "") .. modLine
@@ -872,7 +968,7 @@ index 4c40b33..66a1696 100644
  				t_insert(targetLines, { line = "{tags:" .. table.concat(mod.modTags, ",") .. "}" .. modLine })
  			else
  				t_insert(targetLines, { line = modLine })
-@@ -3486,7 +3502,9 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3486,7 +3510,9 @@ function ItemsTabClass:CorruptDisplayItem()
  					local mod = control.list[control.selIndex].mod
  					for _, modLine in ipairs(mod) do
  						modLine = (currentModType == "ScourgeUpside" and "{scourge}" or "") .. modLine
@@ -883,7 +979,7 @@ index 4c40b33..66a1696 100644
  							t_insert(newImplicit, { line = "{tags:" .. table.concat(mod.modTags, ",") .. "}" .. modLine })
  						else
  							t_insert(newImplicit, { line = modLine })
-@@ -3560,7 +3578,7 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3560,7 +3586,7 @@ function ItemsTabClass:CorruptDisplayItem()
  	end
  	controls.implicits = new("ButtonControl"):ButtonControl({ "TOPLEFT", nil, "TOPLEFT" }, { 5, 5, 80, 20 }, "Implicits",
  		function()
@@ -892,7 +988,7 @@ index 4c40b33..66a1696 100644
  			local canChangeImplicits = currentModType ~= "Corrupted" or not self.displayItem.implicitsCannotBeChanged
  			setImplicitControlsShown(implicitNum, canChangeImplicits)
  			for _, i in ipairs(shownExplicits) do
-@@ -3615,8 +3633,8 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3615,8 +3641,8 @@ function ItemsTabClass:CorruptDisplayItem()
  			else
  				buildImplicitList(value)
  				currentModType = value
@@ -903,7 +999,7 @@ index 4c40b33..66a1696 100644
  			end
  			if controls.sort then
  				applySort(controls.sort.list[controls.sort.selIndex].stat)
-@@ -3644,6 +3662,9 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3644,6 +3670,9 @@ function ItemsTabClass:CorruptDisplayItem()
  				for _, line in ipairs(value.mod) do
  					tooltip:AddLine(16, "^7" .. line)
  				end
@@ -913,7 +1009,7 @@ index 4c40b33..66a1696 100644
  				self:AddModComparisonTooltip(tooltip, value.mod, true)
  			end
  		end
-@@ -3798,7 +3819,7 @@ function ItemsTabClass:AddCustomModifierToDisplayItem()
+@@ -3798,7 +3827,7 @@ function ItemsTabClass:AddCustomModifierToDisplayItem()
  			for i, craft in ipairs(self.build.data.masterMods) do
  				if craft.types[self.displayItem.type] and not excludeGroups[craft.group] then
  					t_insert(modList, {
@@ -922,7 +1018,7 @@ index 4c40b33..66a1696 100644
  						mod = craft,
  						type = "crafted",
  						affixType = craft.type,
-@@ -3819,7 +3840,7 @@ function ItemsTabClass:AddCustomModifierToDisplayItem()
+@@ -3819,7 +3848,7 @@ function ItemsTabClass:AddCustomModifierToDisplayItem()
  				local mod = self.displayItem.affixes[modId]
  				if mod then
  					t_insert(modList, {
@@ -931,7 +1027,7 @@ index 4c40b33..66a1696 100644
  						mod = mod,
  						type = "custom",
  						essence = essence,
-@@ -4090,7 +4111,8 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+@@ -4090,7 +4119,8 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
  			end)
  		end
  	end
@@ -941,7 +1037,7 @@ index 4c40b33..66a1696 100644
  		local item = new("Item"):Item(self.displayItem:BuildRaw())
  		item.id = self.displayItem.id
  		item.crucibleModLines = { }
-@@ -4101,6 +4123,9 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+@@ -4101,6 +4131,9 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
  			modList[4][controls.modSelectNode4.selIndex],
  			modList[5][controls.modSelectNode5.selIndex],
  		}
@@ -951,7 +1047,7 @@ index 4c40b33..66a1696 100644
  		for _, nodeMod in ipairs(listMod) do
  			if nodeMod ~= "None" then
  				for index, line in ipairs(nodeMod.mod) do
-@@ -4108,7 +4133,7 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+@@ -4108,7 +4141,7 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
  				end
  			end
  		end
@@ -960,7 +1056,7 @@ index 4c40b33..66a1696 100644
  		return item
  	end
  	-- set up name map to know what modLines the item has as we build the mods out
-@@ -4116,6 +4141,71 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+@@ -4116,6 +4149,71 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
  		itemModMap[mod.line] = true
  	end
  	buildCrucibleMods()
@@ -1032,7 +1128,7 @@ index 4c40b33..66a1696 100644
  	local y = 45
  	for i = 1,5 do
  		controls["modSelectNode"..i.."Label"] = new("LabelControl"):LabelControl({"TOPRIGHT",nil,"TOPLEFT"}, {95, y, 0, 16}, "^7Node "..i..":")
-@@ -4126,11 +4216,55 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+@@ -4126,11 +4224,55 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
  				for _, line in ipairs(value.mod) do
  					tooltip:AddLine(16, "^7"..checkLineForAllocates(line, self.build.spec.nodes))
  				end
@@ -1089,7 +1185,7 @@ index 4c40b33..66a1696 100644
  	-- populate dropdowns with item mods
  	for nodeId, defaultOrder in pairs(nodeSelections) do
  		for index, mod in pairs(modList[nodeId]) do
-@@ -4410,11 +4544,12 @@ function ItemsTabClass:AddItemTooltip(tooltip, item, slot, dbMode, maxWidth)
+@@ -4410,11 +4552,12 @@ function ItemsTabClass:AddItemTooltip(tooltip, item, slot, dbMode, maxWidth)
  	end
  	self:SetTooltipHeaderInfluence(tooltip, item)
  	-- Item name
@@ -2443,7 +2539,7 @@ index 0000000..71bcaa5
 +	},
 +}
 diff --git a/src/Modules/AddImplicitPopup.lua b/src/Modules/AddImplicitPopup.lua
-index b324c47..43ce351 100644
+index b324c47..d391ba2 100644
 --- a/src/Modules/AddImplicitPopup.lua
 +++ b/src/Modules/AddImplicitPopup.lua
 @@ -15,6 +15,138 @@ local function buildModSortList()
@@ -2717,7 +2813,28 @@ index b324c47..43ce351 100644
  		end
  		for _, line in ipairs(listMod.mod) do
  			local modLine = { line = line, modTags = listMod.mod.modTags }
-@@ -307,6 +446,24 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+@@ -230,7 +369,8 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+ 		local selectedGroup = not selectFirst and modGroups[controls.modGroupSelect.selIndex] or nil
+ 		local selectedMod = not selectFirst and controls.modSelect.list and controls.modSelect.list[controls.modSelect.selIndex] or nil
+ 		if stat then
+-			local slotName = displayItem:GetPrimarySlot()
++			-- the slot the item is in, which the tooltips use as well
++			local slotName = itemsTab:GetComparisonSlotNameForItem(displayItem, true)
+ 			local calcFunc = itemsTab.build.calcsTab:GetMiscCalculator()
+ 			local useFullDPS = stat == "FullDPS"
+ 			for _, listMods in ipairs(modList) do
+@@ -241,6 +381,10 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+ 					if a.sortValue ~= b.sortValue then
+ 						return a.sortValue > b.sortValue
+ 					end
++					if a.type == "synthesis" then
++						-- the default order has the lowest tier first
++						return a.defaultSortOrder > b.defaultSortOrder
++					end
+ 					return (a.defaultSortOrder or 0) < (b.defaultSortOrder or 0)
+ 				end)
+ 			end
+@@ -307,6 +451,24 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
  		item:BuildAndParseRaw()
  		return item
  	end
@@ -2742,7 +2859,7 @@ index b324c47..43ce351 100644
  	controls.sourceLabel = new("LabelControl"):LabelControl({ "TOPRIGHT", nil, "TOPLEFT" }, { 95, 20, 0, 16 }, "^7Source:")
  	controls.source = new("DropDownControl"):DropDownControl({ "TOPLEFT", nil, "TOPLEFT" }, { 100, 20, 150, 18 }, sourceList, function(index, value)
  		if value.sourceId ~= "CUSTOM" then
-@@ -362,7 +519,11 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+@@ -362,7 +524,11 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
  			if value.uniqueTitle then
  				tooltip:AddLine(16, "^7Source: " .. colorCodes.UNIQUE .. value.uniqueTitle .. "^7")
  			end
@@ -2755,7 +2872,7 @@ index b324c47..43ce351 100644
  		end
  	end
  	controls.modSelectLabel = new("LabelControl"):LabelControl({ "TOPRIGHT", nil, "TOPLEFT" }, { 95, 70, 0, 16 }, "^7Modifier:")
-@@ -386,7 +547,11 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+@@ -386,7 +552,11 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
  			if value.uniqueTitle then
  				tooltip:AddLine(16, "^7Source: " .. colorCodes.UNIQUE .. value.uniqueTitle .. "^7")
  			end
@@ -2768,7 +2885,7 @@ index b324c47..43ce351 100644
  		end
  	end
  	controls.custom = new("EditControl"):EditControl({ "TOPLEFT", nil, "TOPLEFT" }, { 100, 45, 440, 18 })
-@@ -397,15 +562,29 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+@@ -397,15 +567,29 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
  		itemsTab:SetDisplayItem(addModifier())
  		main:ClosePopup()
  	end)
