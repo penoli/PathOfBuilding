@@ -23,7 +23,7 @@ Close Path of Building, download `Switch-PoB.cmd` from the [latest release](http
 
 After that, "Update Ready" in Path of Building installs the patched version, and later updates too. Run the file again to see which version is installed, or to go back to the official one. If you have more than one copy of Path of Building, it asks which one to switch.
 
-To release a changed `Switch-PoB.cmd`, push a tag such as `switch-v2`.
+When `Switch-PoB.cmd` or `RELEASE_NOTES.md` changes on `main`, GitHub Actions puts it in the latest release.
 
 ## Changing the patches
 
