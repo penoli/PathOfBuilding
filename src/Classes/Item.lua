@@ -1129,6 +1129,8 @@ function ItemClass:ParseRaw(raw, rarity, highQuality)
 						self.affixes = (self.base.subType and data.itemMods[self.base.type..self.base.subType])
 								or data.itemMods[self.base.type]
 								or data.itemMods.Item
+						-- the affixes of rare-like uniques don't include corrupted and scourge modifiers
+						self.baseAffixes = self.affixes
 						if self.title then
 							self.rareLikeUnique = data.rareLikeUniques[self.title:lower()]
 							if self.rareLikeUnique then

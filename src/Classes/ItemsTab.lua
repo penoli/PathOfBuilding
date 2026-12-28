@@ -3341,7 +3341,7 @@ function ItemsTabClass:CorruptDisplayItem()
 				end
 			end
 		else
-			for modId, mod in pairs(self.displayItem.affixes) do
+			for modId, mod in pairs(self.displayItem.baseAffixes) do
 				if mod.type == modType and self.displayItem:GetModSpawnWeight(mod) > 0 then
 					t_insert(implicitList[modType], { mod = mod })
 				end

@@ -73,4 +73,48 @@ describe("TestPatchedPoB", function()
 		assert.is_true(ok, err)
 		assert.are.equals("patched", branch)
 	end)
+
+	it("offers the corrupted implicits of the base on uniques that are crafted like rare items", function()
+		for title in pairs(data.rareLikeUniques) do
+			local unique = main.uniqueDB.byTitle[title]
+			local function getImplicits(raw, source)
+				itemsTab:SetDisplayItem(new("Item"):Item(raw))
+				itemsTab:CorruptDisplayItem()
+				local controls = main.popups[1].controls
+				for index, name in ipairs(controls.source.list) do
+					if name == source then
+						controls.source:SetSel(index)
+					end
+				end
+				local labels = {}
+				for _, entry in ipairs(controls.implicit1.list) do
+					table.insert(labels, entry.label)
+				end
+				main:ClosePopup()
+				return labels
+			end
+			for _, source in ipairs({ "Corrupted", "Scourge" }) do
+				local expected = getImplicits("Rarity: RARE\nX\n" .. unique.baseName, source)
+				assert.are.same(expected, getImplicits(unique:BuildRaw(), source), title .. " " .. source)
+				assert.is_true(source == "Scourge" or #expected > 1, title)
+			end
+		end
+	end)
+
+	it("keeps the crafted modifiers of That Which Was Taken when it is corrupted", function()
+		itemsTab:SetDisplayItem(new("Item"):Item(main.uniqueDB.byTitle["that which was taken"]:BuildRaw()))
+		local item = itemsTab.displayItem
+		local modId = next(item.affixes)
+		item.prefixes[1].modId = modId
+		item:Craft()
+		itemsTab:CorruptDisplayItem()
+		local controls = main.popups[1].controls
+		controls.implicit1:SetSel(2)
+		controls.save.onClick()
+		item = new("Item"):Item(itemsTab.displayItem:BuildRaw())
+		assert.is_true(item.corrupted)
+		assert.are.equals(1, #item.implicitModLines)
+		assert.are.equals(modId, item.prefixes[1].modId)
+		assert.is_true(#item.explicitModLines > 0)
+	end)
 end)
