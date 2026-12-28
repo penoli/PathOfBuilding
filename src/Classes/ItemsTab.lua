@@ -2419,7 +2419,8 @@ function ItemsTabClass:UpdateAffixControl(control, item, affixType, outputTable,
 		if not lastSeries or not tableDeepEquals(lastSeries.statOrder, mod.statOrder) then
 			local modString = table.concat(mod, "/")
 			lastSeries = {
-				label = modString,
+				-- these only come from the gear of mercenaries, but have the same spawn tags as normal modifiers
+				label = (data.itemMods.Mercenary[modId] and "(Mercenary) " or "") .. modString,
 				modList = {},
 				haveRange = modString:match("%(%-?[%d%.]+%-%-?[%d%.]+%)"),
 				statOrder = mod.statOrder,

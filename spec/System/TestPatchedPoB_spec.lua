@@ -117,4 +117,40 @@ describe("TestPatchedPoB", function()
 		assert.are.equals(modId, item.prefixes[1].modId)
 		assert.is_true(#item.explicitModLines > 0)
 	end)
+
+	it("labels the modifiers of mercenaries, and only those, in the affix lists", function()
+		local bases = { "Titan Greaves", "Assassin's Mitts", "Lion Pelt", "Astral Plate", "Leather Belt", "Ruby Ring",
+			"Onyx Amulet", "Spike-Point Arrow Quiver", "Thicket Bow", "Imbued Wand", "Maelstrom Staff" }
+		local found = {}
+		for _, baseName in ipairs(bases) do
+			itemsTab:SetDisplayItem(new("Item"):Item("Rarity: RARE\nX\n" .. baseName .. "\nCrafted: true"))
+			assert.is_truthy(itemsTab.displayItem.base, baseName)
+			for i = 1, itemsTab.displayItem.affixLimit do
+				for _, entry in ipairs(itemsTab.controls["displayItemAffix" .. i].list) do
+					for _, modId in ipairs(entry.modList or {}) do
+						local isMercenary = data.itemMods.Mercenary[modId] ~= nil
+						assert.are.equals(isMercenary, entry.label:find("(Mercenary) ", 1, true) == 1, modId)
+						found[modId] = isMercenary or nil
+					end
+				end
+			end
+		end
+		for modId in pairs(data.itemMods.Mercenary) do
+			assert.is_true(found[modId], modId)
+		end
+	end)
+
+	it("doesn't put the mercenary label on the item itself", function()
+		itemsTab:SetDisplayItem(new("Item"):Item("Rarity: RARE\nX\nTitan Greaves\nCrafted: true"))
+		local control = itemsTab.controls.displayItemAffix1
+		for index, entry in ipairs(control.list) do
+			if entry.modList and entry.modList[1] == "MercenaryModTravelSkillCrit" then
+				control:SetSel(index)
+				break
+			end
+		end
+		local raw = itemsTab.displayItem:BuildRaw()
+		assert.is_truthy(raw:find("Your Travel Skills Critically Strike once every 3 uses", 1, true))
+		assert.is_nil(raw:find("(Mercenary)", 1, true))
+	end)
 end)
