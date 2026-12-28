@@ -1,9 +1,9 @@
 diff --git a/spec/System/TestPatchedPoB_spec.lua b/spec/System/TestPatchedPoB_spec.lua
 new file mode 100644
-index 0000000..58e0e05
+index 0000000..e3d6cf5
 --- /dev/null
 +++ b/spec/System/TestPatchedPoB_spec.lua
-@@ -0,0 +1,306 @@
+@@ -0,0 +1,322 @@
 +-- Tests for the changes this patched version makes to Path of Building
 +describe("TestPatchedPoB", function()
 +	local itemsTab
@@ -179,10 +179,15 @@ index 0000000..58e0e05
 +			return false
 +		end
 +
++		-- returns whether a synthesis implicit can be added, and the reason that is shown if not
 +		local function offersSynthesis(raw)
-+			local offered = selectSource(openPopup(raw), "Synthesis")
++			local controls = openPopup(raw)
++			assert.is_true(selectSource(controls, "Synthesis"))
++			local offered = controls.save:IsEnabled()
++			assert.are.equals(not offered, controls.blockReason:IsShown())
++			local reason = not offered and controls.blockReason.label() or nil
 +			main:ClosePopup()
-+			return offered
++			return offered, reason
 +		end
 +
 +		-- selects a modifier by the text of one of its tiers
@@ -255,10 +260,21 @@ index 0000000..58e0e05
 +
 +		it("is only offered on items that can be synthesised", function()
 +			assert.is_true(offersSynthesis("Rarity: RARE\nX\nTitan Greaves"))
-+			assert.is_false(offersSynthesis("Rarity: RARE\nX\nTitan Greaves\nShaper Item"))
-+			assert.is_false(offersSynthesis("Rarity: RARE\nX\nTitan Greaves\nImplicits: 0\n{fractured}+85 to maximum Life"))
++			for _, influence in ipairs({ "Shaper Item", "Searing Exarch Item" }) do
++				local offered, reason = offersSynthesis("Rarity: RARE\nX\nTitan Greaves\n" .. influence)
++				assert.is_false(offered)
++				assert.is_truthy(reason:find("Influenced", 1, true))
++			end
 +			assert.is_true(offersSynthesis(main.uniqueDB.byTitle["nebulis"]:BuildRaw()))
 +			assert.is_false(offersSynthesis(main.uniqueDB.byTitle["headhunter"]:BuildRaw()))
++		end)
++
++		it("can be added to fractured items", function()
++			local item = addMod("Rarity: RARE\nX\nTitan Greaves\nImplicits: 0\n{fractured}+85 to maximum Life", "+(9-11) to Strength")
++			item = new("Item"):Item(item:BuildRaw())
++			assert.is_true(item.synthesised)
++			assert.are.equals(1, #item.implicitModLines)
++			assert.is_true(item.explicitModLines[1].fractured)
 +		end)
 +
 +		it("replaces the implicit of the base, and allows three different modifiers", function()
@@ -2427,10 +2443,10 @@ index 0000000..71bcaa5
 +	},
 +}
 diff --git a/src/Modules/AddImplicitPopup.lua b/src/Modules/AddImplicitPopup.lua
-index b324c47..8a90762 100644
+index b324c47..43ce351 100644
 --- a/src/Modules/AddImplicitPopup.lua
 +++ b/src/Modules/AddImplicitPopup.lua
-@@ -15,6 +15,137 @@ local function buildModSortList()
+@@ -15,6 +15,138 @@ local function buildModSortList()
  	return sortList, sortStats
  end
  
@@ -2478,23 +2494,24 @@ index b324c47..8a90762 100644
 +	return (line:gsub("%(%-?[%d%.]+%-%-?[%d%.]+%)", "#"):gsub("%d+%.?%d*", "#"))
 +end
 +
-+-- Whether the item can be synthesised. Synthesised items can't be influenced or fractured
++-- Returns why the item can't have synthesis implicits, or nil if it can.
++-- Fractured items can have them, as synthesised items can be fractured
 +---@param item Item
-+function M.CanBeSynthesised(item)
++---@return string?
++function M.GetSynthesisBlockReason(item)
++	if item.synthesised then
++		return
++	end
 +	if item.rarity == "UNIQUE" or item.rarity == "RELIC" then
-+		return data.synthesisImplicits.uniques[item.title and item.title:lower() or ""] or false
++		if not data.synthesisImplicits.uniques[item.title and item.title:lower() or ""] then
++			return "This unique can't be synthesised"
++		end
 +	end
 +	for _, influence in ipairs(itemLib.influenceInfo.all) do
 +		if item[influence.key] then
-+			return false
++			return "Influenced items can't be synthesised"
 +		end
 +	end
-+	for _, modLine in ipairs(item.explicitModLines) do
-+		if modLine.fractured then
-+			return false
-+		end
-+	end
-+	return not item.fractured
 +end
 +
 +-- Lists the synthesis implicits that can be on the given item, from the lowest to the highest tier
@@ -2568,7 +2585,7 @@ index b324c47..8a90762 100644
  -- Opens the custom Implicit popup
  ---@param itemsTab ItemsTab
  ---@param displayItem Item
-@@ -25,6 +156,7 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+@@ -25,6 +157,7 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
  	local modGroups = {}
  	local sortList, sortStats = buildModSortList()
  	if not displayItem then return end
@@ -2576,7 +2593,7 @@ index b324c47..8a90762 100644
  	-- these closures should probably be refactored to be outside this function
  	-- at some point
  	local function setDefaultSortOrder()
-@@ -119,57 +251,26 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+@@ -119,57 +252,26 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
  				modGroups[i].label = modList[modGroups[i].modListIndex][1].label:gsub("%([%d%.]+%-[%d%.]+%)", "#"):gsub("[%d%.]+", "#")
  			end
  		elseif sourceId == "VESTIGIAL" then
@@ -2648,7 +2665,7 @@ index b324c47..8a90762 100644
  	if (displayItem.rarity ~= "UNIQUE" and displayItem.rarity ~= "RELIC") and (displayItem.type == "Helmet" or displayItem.type == "Body Armour" or displayItem.type == "Gloves" or displayItem.type == "Boots") then
  		if displayItem.cleansing then
  			t_insert(sourceList, { label = "Searing Exarch", sourceId = "EXARCH" })
-@@ -178,6 +279,27 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+@@ -178,7 +280,31 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
  			t_insert(sourceList, { label = "Eater of Worlds", sourceId = "EATER" })
  		end
  	end
@@ -2670,13 +2687,17 @@ index b324c47..8a90762 100644
 +			end
 +		end
 +	end
-+	if M.CanBeSynthesised(displayItem) and M.GetSynthesisMods(displayItem)[1] then
-+		t_insert(sourceList, { label = "Synthesis", sourceId = "SYNTHESIS" })
-+	end
  	t_insert(sourceList, { label = "Custom", sourceId = "CUSTOM" })
++	local hasSynthesisMods = M.GetSynthesisMods(displayItem)[1] ~= nil
++	local synthesisBlockReason = M.GetSynthesisBlockReason(displayItem)
++	if hasSynthesisMods then
++		-- always listed, but only the default if the item can have them
++		t_insert(sourceList, #sourceList + (synthesisBlockReason and 1 or 0), { label = "Synthesis", sourceId = "SYNTHESIS" })
++	end
  	buildMods(sourceList[1].sourceId)
  	---Applies a candidate listMod to the item, mirroring the mutation addModifier()
-@@ -200,6 +322,19 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+ 	---performs at click-time. Eldritch (exarch/eater) sources replace an existing
+@@ -200,6 +326,19 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
  			end
  		elseif listMod.type == "vestigial" then
  			item.implicitModLines = {}
@@ -2696,7 +2717,7 @@ index b324c47..8a90762 100644
  		end
  		for _, line in ipairs(listMod.mod) do
  			local modLine = { line = line, modTags = listMod.mod.modTags }
-@@ -307,6 +442,24 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+@@ -307,6 +446,24 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
  		item:BuildAndParseRaw()
  		return item
  	end
@@ -2705,7 +2726,7 @@ index b324c47..8a90762 100644
 +	end
 +	-- Shows what the item gains from the synthesis implicit, compared to its current implicits
 +	local function addSynthesisComparison(tooltip, listMod)
-+		if not canAddSynthesisImplicit(displayItem, listMod) then
++		if synthesisBlockReason or not canAddSynthesisImplicit(displayItem, listMod) then
 +			return
 +		end
 +		local item = new("Item"):Item(displayItem:BuildRaw())
@@ -2721,7 +2742,7 @@ index b324c47..8a90762 100644
  	controls.sourceLabel = new("LabelControl"):LabelControl({ "TOPRIGHT", nil, "TOPLEFT" }, { 95, 20, 0, 16 }, "^7Source:")
  	controls.source = new("DropDownControl"):DropDownControl({ "TOPLEFT", nil, "TOPLEFT" }, { 100, 20, 150, 18 }, sourceList, function(index, value)
  		if value.sourceId ~= "CUSTOM" then
-@@ -362,7 +515,11 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+@@ -362,7 +519,11 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
  			if value.uniqueTitle then
  				tooltip:AddLine(16, "^7Source: " .. colorCodes.UNIQUE .. value.uniqueTitle .. "^7")
  			end
@@ -2734,7 +2755,7 @@ index b324c47..8a90762 100644
  		end
  	end
  	controls.modSelectLabel = new("LabelControl"):LabelControl({ "TOPRIGHT", nil, "TOPLEFT" }, { 95, 70, 0, 16 }, "^7Modifier:")
-@@ -386,7 +543,11 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+@@ -386,7 +547,11 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
  			if value.uniqueTitle then
  				tooltip:AddLine(16, "^7Source: " .. colorCodes.UNIQUE .. value.uniqueTitle .. "^7")
  			end
@@ -2747,22 +2768,37 @@ index b324c47..8a90762 100644
  		end
  	end
  	controls.custom = new("EditControl"):EditControl({ "TOPLEFT", nil, "TOPLEFT" }, { 100, 45, 440, 18 })
-@@ -397,8 +558,15 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
+@@ -397,15 +562,29 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
  		itemsTab:SetDisplayItem(addModifier())
  		main:ClosePopup()
  	end)
 +	controls.save.enabled = function()
-+		return sourceList[controls.source.selIndex].sourceId ~= "SYNTHESIS" or canAddSynthesisImplicit(displayItem, getSelectedMod())
++		return sourceList[controls.source.selIndex].sourceId ~= "SYNTHESIS"
++			or not synthesisBlockReason and canAddSynthesisImplicit(displayItem, getSelectedMod())
++	end
++	-- Says why the button is disabled
++	controls.blockReason = new("LabelControl"):LabelControl({ "BOTTOMLEFT", nil, "BOTTOMLEFT" }, { 10, -10, 0, 14 }, function()
++		return colorCodes.NEGATIVE .. (synthesisBlockReason or "Already has " .. maxSynthesisImplicits .. " synthesis implicits")
++	end)
++	controls.blockReason.shown = function()
++		return not controls.save:IsEnabled()
 +	end
  	controls.save.tooltipFunc = function(tooltip)
  		tooltip:Clear()
 +		if not controls.save:IsEnabled() then
-+			tooltip:AddLine(16, "^7An item can only have " .. maxSynthesisImplicits .. " synthesis implicits.")
 +			return
 +		end
  		itemsTab:AddItemTooltip(tooltip, addModifier())
  	end
  	controls.close = new("ButtonControl"):ButtonControl({ "BOTTOMLEFT", nil, "BOTTOM" }, { 4, -8, 80, 20 }, "Cancel", function()
+ 		main:ClosePopup()
+ 	end)
+ 	local popupHeight = 130
+-	if not controls.modSelect.shown() then
++	if not controls.modSelect.shown() and not hasSynthesisMods then
+ 		popupHeight = popupHeight - 20
+ 	end
+ 	main:OpenPopup(710, popupHeight, "Add Implicit to Item", controls, "save", sourceList[controls.source.selIndex].sourceId == "CUSTOM" and "custom")
 diff --git a/src/Modules/Data.lua b/src/Modules/Data.lua
 index d3aa27f..3760e99 100644
 --- a/src/Modules/Data.lua
