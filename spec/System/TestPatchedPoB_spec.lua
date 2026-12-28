@@ -314,6 +314,80 @@ describe("TestPatchedPoB", function()
 			end
 		end)
 
+		describe("sorting", function()
+			local function sortBy(controls, stat)
+				assert.is_true(selectSource(controls, "Synthesis"))
+				for index, sort in ipairs(controls.sort.list) do
+					if sort.stat == stat then
+						controls.sort:SetSel(index)
+						return controls.modGroupSelect.list, controls.modSelect.list
+					end
+				end
+				error("not found: " .. stat)
+			end
+
+			local function equip(raw, slotName)
+				local item = new("Item"):Item(raw)
+				itemsTab:AddItem(item, true)
+				itemsTab.slots[slotName]:SetSelItemId(item.id)
+				build.buildFlag = true
+				runCallback("OnFrame")
+				return item
+			end
+
+			local function openEquipped(item)
+				local copy = new("Item"):Item(item:BuildRaw())
+				copy.id = item.id
+				itemsTab:SetDisplayItem(copy)
+				addImplicit.AddImplicitToDisplayItem(itemsTab, itemsTab.displayItem)
+				return main.popups[1].controls
+			end
+
+			it("uses the slot the item is in", function()
+				equip("Rarity: RARE\nA\nCoral Ring\nImplicits: 0\n+500 to maximum Life", "Ring 1")
+				local ring = equip("Rarity: RARE\nB\nRuby Ring\nImplicits: 0\n+10 to maximum Mana", "Ring 2")
+				local groups = sortBy(openEquipped(ring), "Life")
+				-- the life of the other ring still counts
+				assert.is_true(groups[1].sortValue > build.calcsTab.mainOutput.Life)
+				main:ClosePopup()
+			end)
+
+			it("works for jewels, with and without an empty socket", function()
+				local slot
+				for _, jewelSlot in ipairs(itemsTab.orderedSlots) do
+					local node = jewelSlot.nodeId and build.spec.nodes[jewelSlot.nodeId]
+					if node and node.path and not node.expansionJewel and not node.charmSocket then
+						build.spec:AllocNode(node)
+						slot = jewelSlot
+						break
+					end
+				end
+				build.buildFlag = true
+				runCallback("OnFrame")
+				for _ = 1, 2 do
+					local groups, mods = sortBy(openPopup("Rarity: RARE\nX\nCobalt Jewel"), "Life")
+					assert.is_true(groups[1].sortValue > groups[#groups].sortValue)
+					assert.are.equals("+(5-6) to maximum Life", mods[1].label)
+					main:ClosePopup()
+					equip("Rarity: RARE\nY\nCrimson Jewel", slot.slotName)
+				end
+			end)
+
+			it("lists the highest tier first if the tiers are worth the same", function()
+				local controls = openPopup("Rarity: RARE\nX\nTitan Greaves")
+				sortBy(controls, "Life")
+				for index, group in ipairs(controls.modGroupSelect.list) do
+					if group.label == "+# to maximum Mana" then
+						controls.modGroupSelect:SetSel(index)
+						assert.are.equals("+(25-30) to maximum Mana", controls.modSelect.list[1].label)
+						main:ClosePopup()
+						return
+					end
+				end
+				error("not found")
+			end)
+		end)
+
 		it("keeps items synthesised when they are saved", function()
 			local item = new("Item"):Item(new("Item"):Item("Rarity: RARE\nX\nRuby Ring\nSynthesised Item"):BuildRaw())
 			assert.is_true(item.synthesised)

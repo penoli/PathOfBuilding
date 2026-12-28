@@ -369,7 +369,8 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
 		local selectedGroup = not selectFirst and modGroups[controls.modGroupSelect.selIndex] or nil
 		local selectedMod = not selectFirst and controls.modSelect.list and controls.modSelect.list[controls.modSelect.selIndex] or nil
 		if stat then
-			local slotName = displayItem:GetPrimarySlot()
+			-- the slot the item is in, which the tooltips use as well
+			local slotName = itemsTab:GetComparisonSlotNameForItem(displayItem, true)
 			local calcFunc = itemsTab.build.calcsTab:GetMiscCalculator()
 			local useFullDPS = stat == "FullDPS"
 			for _, listMods in ipairs(modList) do
@@ -379,6 +380,10 @@ function M.AddImplicitToDisplayItem(itemsTab, displayItem)
 				table.sort(listMods, function(a, b)
 					if a.sortValue ~= b.sortValue then
 						return a.sortValue > b.sortValue
+					end
+					if a.type == "synthesis" then
+						-- the default order has the lowest tier first
+						return a.defaultSortOrder > b.defaultSortOrder
 					end
 					return (a.defaultSortOrder or 0) < (b.defaultSortOrder or 0)
 				end)

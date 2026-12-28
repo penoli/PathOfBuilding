@@ -2688,10 +2688,18 @@ function ItemsTabClass:GetComparisonSlotNameForItem(item, activeOnly)
 		return equippedSlot.slotName
 	end
 	if item.type == "Jewel" then
+		local usedSlotName
 		for _, slot in ipairs(self.orderedSlots) do
-			if not slot.inactive and slot.selItemId == 0 and slot:IsShown() and self:IsItemValidForSlot(item, slot.slotName) then
-				return slot.slotName
+			if not slot.inactive and slot:IsShown() and self:IsItemValidForSlot(item, slot.slotName) then
+				if slot.selItemId == 0 then
+					return slot.slotName
+				end
+				usedSlotName = usedSlotName or slot.slotName
 			end
+		end
+		-- without an empty socket, compare in one that is in use, as nothing changes without a socket
+		if usedSlotName then
+			return usedSlotName
 		end
 	end
 	local slotName = item:GetPrimarySlot()
