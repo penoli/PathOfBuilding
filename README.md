@@ -8,6 +8,7 @@ An unofficial fork of [Path of Building Community](https://github.com/PathOfBuil
 - Crucible window: sort by a stat, calculated for one node at a time when its list is opened
 - Catalysts can be chosen on all amulets, rings and belts, and changing them doesn't alter crafted rolls
 - Vestigial implicits: quivers are supported, uniques that can't be vestigial don't offer them, and for rare items they are in the Corrupt window
+- Uniques that are crafted like rare items, such as That Which Was Taken, can get corrupted implicits
 - Content added in patch 3.30 is labelled "(3.30)"
 - "Patched Version" is shown in green at the bottom left, where the official version shows "PoB Community Fork"
 

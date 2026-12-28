@@ -1,9 +1,9 @@
 diff --git a/spec/System/TestPatchedPoB_spec.lua b/spec/System/TestPatchedPoB_spec.lua
 new file mode 100644
-index 0000000..bff8d54
+index 0000000..deab85d
 --- /dev/null
 +++ b/spec/System/TestPatchedPoB_spec.lua
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,120 @@
 +-- Tests for the changes this patched version makes to Path of Building
 +describe("TestPatchedPoB", function()
 +	local itemsTab
@@ -79,6 +79,50 @@ index 0000000..bff8d54
 +		assert.is_true(ok, err)
 +		assert.are.equals("patched", branch)
 +	end)
++
++	it("offers the corrupted implicits of the base on uniques that are crafted like rare items", function()
++		for title in pairs(data.rareLikeUniques) do
++			local unique = main.uniqueDB.byTitle[title]
++			local function getImplicits(raw, source)
++				itemsTab:SetDisplayItem(new("Item"):Item(raw))
++				itemsTab:CorruptDisplayItem()
++				local controls = main.popups[1].controls
++				for index, name in ipairs(controls.source.list) do
++					if name == source then
++						controls.source:SetSel(index)
++					end
++				end
++				local labels = {}
++				for _, entry in ipairs(controls.implicit1.list) do
++					table.insert(labels, entry.label)
++				end
++				main:ClosePopup()
++				return labels
++			end
++			for _, source in ipairs({ "Corrupted", "Scourge" }) do
++				local expected = getImplicits("Rarity: RARE\nX\n" .. unique.baseName, source)
++				assert.are.same(expected, getImplicits(unique:BuildRaw(), source), title .. " " .. source)
++				assert.is_true(source == "Scourge" or #expected > 1, title)
++			end
++		end
++	end)
++
++	it("keeps the crafted modifiers of That Which Was Taken when it is corrupted", function()
++		itemsTab:SetDisplayItem(new("Item"):Item(main.uniqueDB.byTitle["that which was taken"]:BuildRaw()))
++		local item = itemsTab.displayItem
++		local modId = next(item.affixes)
++		item.prefixes[1].modId = modId
++		item:Craft()
++		itemsTab:CorruptDisplayItem()
++		local controls = main.popups[1].controls
++		controls.implicit1:SetSel(2)
++		controls.save.onClick()
++		item = new("Item"):Item(itemsTab.displayItem:BuildRaw())
++		assert.is_true(item.corrupted)
++		assert.are.equals(1, #item.implicitModLines)
++		assert.are.equals(modId, item.prefixes[1].modId)
++		assert.is_true(#item.explicitModLines > 0)
++	end)
 +end)
 diff --git a/src/Classes/GemSelectControl.lua b/src/Classes/GemSelectControl.lua
 index 314ab86..437507f 100644
@@ -94,7 +138,7 @@ index 314ab86..437507f 100644
  			if gemData then
  				if gemData.grantedEffect.support and self.sortCache.canSupport[gemId] and self.sortCache.dpsColor[gemId] ~= "" then
 diff --git a/src/Classes/Item.lua b/src/Classes/Item.lua
-index 01c44c0..0ef4911 100644
+index 01c44c0..962d3d9 100644
 --- a/src/Classes/Item.lua
 +++ b/src/Classes/Item.lua
 @@ -67,6 +67,92 @@ local function normaliseModLine(line)
@@ -190,7 +234,16 @@ index 01c44c0..0ef4911 100644
  local uniqueModStatOrder
  
  local function sortCraftedModLines(modLines)
-@@ -1426,39 +1512,11 @@ function ItemClass:ParseRaw(raw, rarity, highQuality)
+@@ -1043,6 +1129,8 @@ function ItemClass:ParseRaw(raw, rarity, highQuality)
+ 						self.affixes = (self.base.subType and data.itemMods[self.base.type..self.base.subType])
+ 								or data.itemMods[self.base.type]
+ 								or data.itemMods.Item
++						-- the affixes of rare-like uniques don't include corrupted and scourge modifiers
++						self.baseAffixes = self.affixes
+ 						if self.title then
+ 							self.rareLikeUnique = data.rareLikeUniques[self.title:lower()]
+ 							if self.rareLikeUnique then
+@@ -1426,39 +1514,11 @@ function ItemClass:ParseRaw(raw, rarity, highQuality)
  						if mod.variantList and (self:GetModLineVariantCount(mod) == 0) then
  							goto modMagnitudeContinue
  						end
@@ -234,7 +287,7 @@ index 01c44c0..0ef4911 100644
  							if modMagnitudeMod.multiplier then
  								mod.valueScalar = (mod.valueScalar or 1) * modMagnitudeMod.multiplier
  							else
-@@ -2080,6 +2138,162 @@ function ItemClass:BuildAndParseRaw()
+@@ -2080,6 +2140,162 @@ function ItemClass:BuildAndParseRaw()
  	self:ParseRaw(raw)
  end
  
@@ -424,7 +477,7 @@ index aff11b7..d79f9a1 100644
  end
  
 diff --git a/src/Classes/ItemsTab.lua b/src/Classes/ItemsTab.lua
-index 4c40b33..37ba703 100644
+index 4c40b33..7c41e00 100644
 --- a/src/Classes/ItemsTab.lua
 +++ b/src/Classes/ItemsTab.lua
 @@ -694,6 +694,7 @@ holding Shift will put it in the second.]])
@@ -568,6 +621,15 @@ index 4c40b33..37ba703 100644
  	-- the amount of controls created
  	local maxImplicitNum = 5
  	local function buildImplicitList(modType)
+@@ -3328,7 +3341,7 @@ function ItemsTabClass:CorruptDisplayItem()
+ 				end
+ 			end
+ 		else
+-			for modId, mod in pairs(self.displayItem.affixes) do
++			for modId, mod in pairs(self.displayItem.baseAffixes) do
+ 				if mod.type == modType and self.displayItem:GetModSpawnWeight(mod) > 0 then
+ 					t_insert(implicitList[modType], { mod = mod })
+ 				end
 @@ -3380,7 +3393,7 @@ function ItemsTabClass:CorruptDisplayItem()
  			for _, entry in ipairs(implicitList[modType]) do
  				local mod = entry.mod
