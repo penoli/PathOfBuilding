@@ -635,6 +635,7 @@ data.enchantmentSource = {
 	{ name = "RUNESMITH", label = "Runecraft Bench" },
 	{ name = "HEIST", label = "Heist" },
 	{ name = "HARVEST", label = "Harvest" },
+	{ name = "BLIGHT", label = "Oils (Blight)" },
 	{ name = "DEDICATION", label = "Dedication to the Goddess" },
 	{ name = "ENDGAME", label = "Eternal Labyrinth" },
 	{ name = "MERCILESS", label = "Merciless Labyrinth" },
@@ -681,6 +682,13 @@ data.enchantments = {
 	["Weapon"] = LoadModule("Data/EnchantmentWeapon"),
 	["UtilityFlask"] = LoadModule("Data/EnchantmentFlask"),
 }
+data.enchantments["Ring"] = { ["BLIGHT"] = { } }
+-- the names of the oils by enchantment
+data.ringEnchantmentOils = { }
+for _, enchantment in ipairs(LoadModule("Data/EnchantmentRing")) do
+	t_insert(data.enchantments["Ring"]["BLIGHT"], enchantment[1])
+	data.ringEnchantmentOils[enchantment[1]] = enchantment.oils
+end
 data.synthesisImplicits = LoadModule("Data/SynthesisImplicits")
 
 -- combined table of many mod categories

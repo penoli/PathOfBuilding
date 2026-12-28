@@ -459,4 +459,83 @@ describe("TestPatchedPoB", function()
 			assert.is_true(item.synthesised)
 		end)
 	end)
+
+	describe("ring enchantments", function()
+		local ring = "Rarity: RARE\nX\nCoral Ring\nImplicits: 1\n+25 to maximum Life\n{crafted}+20 to Strength"
+
+		local function openPopup(raw)
+			itemsTab:SetDisplayItem(new("Item"):Item(raw))
+			assert.is_truthy(itemsTab.controls.displayItemEnchant:IsShown())
+			itemsTab.controls.displayItemEnchant.onClick()
+			return main.popups[1].controls
+		end
+
+		local function select(controls, text)
+			for index, entry in ipairs(controls.enchantment.list) do
+				if entry.line == text then
+					controls.enchantment:SetSel(index)
+					return entry
+				end
+			end
+			error("not found: " .. text)
+		end
+
+		it("has one for every pair of oils", function()
+			local seen = {}
+			local count = 0
+			for _, line in ipairs(data.enchantments.Ring.BLIGHT) do
+				local oils = copyTable(data.ringEnchantmentOils[line])
+				table.sort(oils)
+				local pair = table.concat(oils, " ")
+				assert.is_nil(seen[pair], pair)
+				seen[pair] = true
+				count = count + 1
+			end
+			-- 13 oils
+			assert.are.equals(13 * 14 / 2, count)
+		end)
+
+		it("can be added, replaced and removed without changing the rest of the ring", function()
+			local before = new("Item"):Item(ring):BuildRaw()
+			local controls = openPopup(ring)
+			assert.is_false(controls.sort:IsShown())
+			local entry = select(controls, "Your Meteor Towers always Stun")
+			assert.is_truthy(entry.label:find("Crimson + Crimson", 1, true))
+			controls.save.onClick()
+			assert.are.equals("Your Meteor Towers always Stun", itemsTab.displayItem.enchantModLines[1].line)
+
+			-- one with two lines
+			controls = openPopup(itemsTab.displayItem:BuildRaw())
+			select(controls, "Your Fireball Towers fire an additional 8 Projectiles/Your Fireball Towers Projectiles fire in a circle")
+			controls.save.onClick()
+			assert.are.equals(2, #itemsTab.displayItem.enchantModLines)
+
+			controls = openPopup(itemsTab.displayItem:BuildRaw())
+			select(controls, "Your Chilling Towers deal 25% increased Damage")
+			controls.save.onClick()
+			local item = new("Item"):Item(itemsTab.displayItem:BuildRaw())
+			assert.are.equals(1, #item.enchantModLines)
+			assert.are.equals("+25 to maximum Life", item.implicitModLines[1].line)
+			assert.are.equals("+20 to Strength", item.explicitModLines[1].line)
+
+			controls = openPopup(item:BuildRaw())
+			controls.remove.onClick()
+			assert.are.equals(before, itemsTab.displayItem:BuildRaw())
+		end)
+
+		it("doesn't change the character or their minions", function()
+			local count = #new("Item"):Item(ring).slotModList[1]
+			assert.is_true(count >= 2)
+			for _, line in ipairs(data.enchantments.Ring.BLIGHT) do
+				local lines = {}
+				for part in line:gmatch("[^/]+") do
+					table.insert(lines, "{crafted}" .. part)
+				end
+				local item = new("Item"):Item("Rarity: RARE\nX\nCoral Ring\nImplicits: " .. #lines + 1 .. "\n" .. table.concat(lines, "\n")
+					.. "\n+25 to maximum Life\n{crafted}+20 to Strength")
+				assert.are.equals(#lines, #item.enchantModLines)
+				assert.are.equals(count, #item.slotModList[1], line)
+			end
+		end)
+	end)
 end)

@@ -3004,7 +3004,8 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
 		wipeTable(enchantmentList)
 		local list = haveSkills and enchantments[skillList[controls.skill and controls.skill.selIndex or 1]] or enchantments
 		for _, enchantment in ipairs(list[enchantmentSourceList[controls.enchantmentSource and controls.enchantmentSource.selIndex or 1].name]) do
-			t_insert(enchantmentList, { label = enchantment, line = enchantment })
+			local oils = self.build.data.ringEnchantmentOils[enchantment]
+			t_insert(enchantmentList, { label = enchantment .. (oils and " ^8(" .. table.concat(oils, " + ") .. ")" or ""), line = enchantment })
 		end
 		setDefaultSortOrder()
 	end
@@ -3146,6 +3147,19 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
 	controls.enchantment.tooltipFunc = function(tooltip, mode, index)
 		tooltip:Clear()
 		self:AddItemTooltip(tooltip, enchantItem(index), self:GetComparisonSlotNameForItem(self.displayItem, true))
+		local entry = enchantmentList[index or controls.enchantment.selIndex]
+		local oils = entry and self.build.data.ringEnchantmentOils[entry.line]
+		if oils then
+			tooltip:AddSeparator(10)
+			tooltip:AddLine(16, "^7Oils: " .. table.concat(oils, " + "))
+		end
+	end
+	if self.displayItem.type == "Ring" then
+		-- these only change Blight towers, so there is no stat to sort by
+		controls.sortLabel.shown = false
+		controls.sort.shown = false
+		controls.enchantment.maxDroppedWidth = 800
+		controls.enchantment:CheckDroppedWidth(true)
 	end
 	controls.save = new("ButtonControl"):ButtonControl(nil, {-88, 100, 80, 20}, "Enchant", function()
 		self:SetDisplayItem(enchantItem())
