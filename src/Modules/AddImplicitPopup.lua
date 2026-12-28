@@ -79,6 +79,22 @@ function M.GetSynthesisBlockReason(item)
 	end
 end
 
+-- Removes a synthesis implicit from the item. Without any left it is a normal item again, with the implicits of its base
+---@param item Item
+---@param index integer index in item.implicitModLines
+function M.RemoveSynthesisImplicit(item, index)
+	table.remove(item.implicitModLines, index)
+	if item.implicitModLines[1] then
+		return
+	end
+	item.synthesised = nil
+	local implicitIndex = 1
+	for line in (item.base.implicit or ""):gmatch("[^\n]+") do
+		t_insert(item.implicitModLines, { line = line, modTags = item.base.implicitModTypes and item.base.implicitModTypes[implicitIndex] or { } })
+		implicitIndex = implicitIndex + 1
+	end
+end
+
 -- Lists the synthesis implicits that can be on the given item, from the lowest to the highest tier
 ---@param item Item
 function M.GetSynthesisMods(item)

@@ -388,6 +388,72 @@ describe("TestPatchedPoB", function()
 			end)
 		end)
 
+		describe("removing", function()
+			-- returns how many lines have a remove button
+			local function countRemovable()
+				local count = 0
+				while itemsTab.controls["displayItemCustomModifierRemove" .. count + 1] and itemsTab.controls["displayItemCustomModifierRemove" .. count + 1]:IsShown() do
+					count = count + 1
+				end
+				return count
+			end
+
+			it("has a button for each implicit, and gives back the implicit of the base after the last", function()
+				addMod("Rarity: RARE\nX\nCoral Ring\nImplicits: 1\n+(20-30) to maximum Life\n{crafted}+20 to Strength", "+(9-11) to Strength")
+				addMod(itemsTab.displayItem:BuildRaw(), "+(9-11) to Dexterity")
+				itemsTab.displayItem.id = 7
+				assert.are.equals(3, countRemovable())
+
+				itemsTab.controls.displayItemCustomModifierRemove1.onClick()
+				local item = itemsTab.displayItem
+				assert.are.equals(1, #item.implicitModLines)
+				assert.is_truthy(item.implicitModLines[1].line:find("to Dexterity", 1, true))
+				assert.is_true(item.synthesised)
+				assert.are.equals(7, item.id)
+				assert.are.equals(2, countRemovable())
+
+				itemsTab.controls.displayItemCustomModifierRemove1.onClick()
+				item = itemsTab.displayItem
+				assert.is_falsy(item.synthesised)
+				assert.are.equals(1, #item.implicitModLines)
+				assert.are.equals("+(20-30) to maximum Life", item.implicitModLines[1].line)
+				assert.is_truthy(item.implicitModLines[1].range)
+				-- the crafted modifier is still there, and can still be removed
+				assert.are.equals(1, countRemovable())
+				itemsTab.controls.displayItemCustomModifierRemove1.onClick()
+				assert.are.equals(0, #itemsTab.displayItem.explicitModLines)
+			end)
+
+			it("works for items from the game, uniques and cluster jewels", function()
+				itemsTab:SetDisplayItem(new("Item"):Item("Rarity: RARE\nX\nTitan Greaves\nSynthesised Item\nImplicits: 1\n+10 to Strength\n+20 to maximum Life"))
+				assert.are.equals(1, countRemovable())
+				itemsTab.controls.displayItemCustomModifierRemove1.onClick()
+				assert.are.equals(0, #itemsTab.displayItem.implicitModLines)
+				assert.are.equals(1, #itemsTab.displayItem.explicitModLines)
+
+				addMod(main.uniqueDB.byTitle["storm's gift"]:BuildRaw(), "+(9-11) to Strength")
+				local explicitCount = #itemsTab.displayItem.explicitModLines
+				assert.are.equals(1, countRemovable())
+				assert.is_true(itemsTab.controls.displayItemSectionCustom:GetProperty("height") >= 22)
+				itemsTab.controls.displayItemCustomModifierRemove1.onClick()
+				assert.are.equals(0, countRemovable())
+				assert.are.equals(explicitCount, #itemsTab.displayItem.explicitModLines)
+
+				local jewel = data.clusterJewels.jewels["Large Cluster Jewel"]
+				itemsTab:SetDisplayItem(new("Item"):Item("Rarity: RARE\nX\nLarge Cluster Jewel\nCrafted: true\nCluster Jewel Skill: "
+					.. next(jewel.skills) .. "\nCluster Jewel Node Count: 8"))
+				local before = itemsTab.displayItem:BuildRaw()
+				addMod(before, "+(3-4) to maximum Life")
+				itemsTab.controls.displayItemCustomModifierRemove1.onClick()
+				assert.are.equals(before, itemsTab.displayItem:BuildRaw())
+			end)
+
+			it("isn't there for the implicits of other items", function()
+				itemsTab:SetDisplayItem(new("Item"):Item("Rarity: RARE\nX\nCoral Ring\nImplicits: 1\n+25 to maximum Life"))
+				assert.are.equals(0, countRemovable())
+			end)
+		end)
+
 		it("keeps items synthesised when they are saved", function()
 			local item = new("Item"):Item(new("Item"):Item("Rarity: RARE\nX\nRuby Ring\nSynthesised Item"):BuildRaw())
 			assert.is_true(item.synthesised)

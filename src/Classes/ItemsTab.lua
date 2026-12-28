@@ -1019,7 +1019,8 @@ holding Shift will put it in the second.]])
 	-- Section: Custom modifiers
 	-- if either Custom or Crucible mod buttons are shown, create the control for the list of mods
 	self.controls.displayItemSectionCustom = new("Control"):Control({"TOPLEFT",self.controls.displayItemSectionAffix,"BOTTOMLEFT",true}, {0, 0, 0, function()
-		return (self.controls.displayItemAddCustom:IsShown() or self.controls.displayItemAddCrucible:IsShown()) and 28 + self.displayItem.customCount * 22 or 0
+		local hasButtons = self.controls.displayItemAddCustom:IsShown() or self.controls.displayItemAddCrucible:IsShown()
+		return (hasButtons and 28 or self.displayItem.customCount > 0 and 4 or 0) + self.displayItem.customCount * 22
 	end})
 	self.controls.displayItemSectionCustom.shown = function()
 		return self.displayItem ~= nil
@@ -2563,6 +2564,45 @@ end
 function ItemsTabClass:UpdateCustomControls()
 	local item = self.displayItem
 	local i = 1
+	local function addRemovableLine(modLine, typeLabel, onRemove)
+		local label = itemLib.formatModLine(modLine)
+		if not label then
+			return
+		end
+		if not self.controls["displayItemCustomModifierRemove"..i] then
+			local row = i
+			self.controls["displayItemCustomModifierRemove"..i] = new("ButtonControl"):ButtonControl({"TOPLEFT",self.controls.displayItemSectionCustom,"TOPLEFT"}, {0, function()
+				-- without the buttons above the list, it starts at the top of the section
+				local hasButtons = self.controls.displayItemAddCustom:IsShown() or self.controls.displayItemAddCrucible:IsShown()
+				return hasButtons and row * 22 + 4 or (row - 1) * 22
+			end, 70, 20}, "^7Remove")
+			self.controls["displayItemCustomModifier"..i] = new("LabelControl"):LabelControl({"LEFT",self.controls["displayItemCustomModifierRemove"..i],"RIGHT"}, {65, 0, 0, 16})
+			self.controls["displayItemCustomModifierLabel"..i] = new("LabelControl"):LabelControl({"LEFT",self.controls["displayItemCustomModifierRemove"..i],"RIGHT"}, {5, 0, 0, 16})
+		end
+		self.controls["displayItemCustomModifierRemove"..i].shown = true
+		if DrawStringCursorIndex(16, "VAR", label, 330, 10) < #label then
+			label = label:sub(1, DrawStringCursorIndex(16, "VAR", label, 310, 10)) .. "..."
+		end
+		self.controls["displayItemCustomModifier"..i].label = label
+		self.controls["displayItemCustomModifierLabel"..i].label = typeLabel
+		self.controls["displayItemCustomModifierRemove"..i].onClick = function()
+			onRemove()
+			local id = item.id
+			self:CreateDisplayItemFromRaw(item:BuildRaw())
+			self.displayItem.id = id
+		end
+		i = i + 1
+	end
+	if not item.implicitsCannotBeChanged then
+		for index, modLine in ipairs(item.implicitModLines) do
+			-- on synthesised items that come from the game, the implicits aren't marked
+			if item.synthesised or modLine.synthesis then
+				addRemovableLine(modLine, " ^7Implicit:", function()
+					addImplicit.RemoveSynthesisImplicit(item, index)
+				end)
+			end
+		end
+	end
 	local modLines = copyTable(item.explicitModLines)
 	if item.crucibleModLines and #item.crucibleModLines > 0 then
 		for _, line in ipairs(item.crucibleModLines) do
@@ -2572,35 +2612,16 @@ function ItemsTabClass:UpdateCustomControls()
 	if item.rareLikeUnique or item.rarity == "MAGIC" or item.rarity == "RARE" or (item.crucibleModLines and #item.crucibleModLines > 0) then
 		for index, modLine in ipairs(modLines) do
 			if modLine.custom or modLine.crafted or modLine.crucible then
-				local line = itemLib.formatModLine(modLine)
-				if line then
-					if not self.controls["displayItemCustomModifierRemove"..i] then
-						self.controls["displayItemCustomModifierRemove"..i] = new("ButtonControl"):ButtonControl({"TOPLEFT",self.controls.displayItemSectionCustom,"TOPLEFT"}, {0, i * 22 + 4, 70, 20}, "^7Remove")
-						self.controls["displayItemCustomModifier"..i] = new("LabelControl"):LabelControl({"LEFT",self.controls["displayItemCustomModifierRemove"..i],"RIGHT"}, {65, 0, 0, 16})
-						self.controls["displayItemCustomModifierLabel"..i] = new("LabelControl"):LabelControl({"LEFT",self.controls["displayItemCustomModifierRemove"..i],"RIGHT"}, {5, 0, 0, 16})
+				addRemovableLine(modLine, modLine.crafted and " ^7Crafted:" or modLine.crucible and "^7Crucible:" or " ^7Custom:", function()
+					if index > #item.explicitModLines then
+						local originalItem = new("Item"):Item(item:BuildRaw())
+						t_remove(item.crucibleModLines, index - #item.explicitModLines)
+						item:BuildAndParseRawFrom(originalItem)
+					else
+						t_remove(item.explicitModLines, index)
+						item:BuildAndParseRaw()
 					end
-					self.controls["displayItemCustomModifierRemove"..i].shown = true
-					local label = itemLib.formatModLine(modLine)
-					if DrawStringCursorIndex(16, "VAR", label, 330, 10) < #label then
-						label = label:sub(1, DrawStringCursorIndex(16, "VAR", label, 310, 10)) .. "..."
-					end
-					self.controls["displayItemCustomModifier"..i].label = label
-					self.controls["displayItemCustomModifierLabel"..i].label = modLine.crafted and " ^7Crafted:" or modLine.crucible and "^7Crucible:" or " ^7Custom:"
-					self.controls["displayItemCustomModifierRemove"..i].onClick = function()
-						if index > #item.explicitModLines then
-							local originalItem = new("Item"):Item(item:BuildRaw())
-							t_remove(item.crucibleModLines, index - #item.explicitModLines)
-							item:BuildAndParseRawFrom(originalItem)
-						else
-							t_remove(item.explicitModLines, index)
-							item:BuildAndParseRaw()
-						end
-						local id = item.id
-						self:CreateDisplayItemFromRaw(item:BuildRaw())
-						self.displayItem.id = id
-					end
-					i = i + 1
-				end
+				end)
 			end
 		end
 	end
