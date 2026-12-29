@@ -12,6 +12,7 @@ An unofficial fork of [Path of Building Community](https://github.com/PathOfBuil
 - Content added in patch 3.30 is labelled "(3.30)"
 - "Add Implicit" has the synthesis implicits of each kind of equipment. Which kinds a modifier can be on is in `src/Data/SynthesisImplicits.lua`, and comes from the game data shown on [poedb](https://poedb.tw)
 - Rings have a "Change Enchantment..." button with the Blight tower enchantments, and the oils that give them
+- The Skills tab shows which skills an imbued support supports, or why it isn't used
 - "Infamous" modifiers, which only come from the gear of Mercenaries, are labelled "(Mercenary)" when crafting items
 - "Patched Version" is shown in green at the bottom left, where the official version shows "PoB Community Fork"
 

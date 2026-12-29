@@ -1,9 +1,9 @@
 diff --git a/spec/System/TestPatchedPoB_spec.lua b/spec/System/TestPatchedPoB_spec.lua
 new file mode 100644
-index 0000000..f088635
+index 0000000..1db2e9c
 --- /dev/null
 +++ b/spec/System/TestPatchedPoB_spec.lua
-@@ -0,0 +1,541 @@
+@@ -0,0 +1,597 @@
 +-- Tests for the changes this patched version makes to Path of Building
 +describe("TestPatchedPoB", function()
 +	local itemsTab
@@ -544,9 +544,65 @@ index 0000000..f088635
 +			end
 +		end)
 +	end)
++
++	describe("imbued support", function()
++		local function setup(gems, imbuedSupport, slot, item)
++			itemsTab:CreateDisplayItemFromRaw(item or "Test Subject\nImbued Wand\nSockets: B-B-B")
++			itemsTab:AddDisplayItem()
++			build.skillsTab:PasteSocketGroup(gems)
++			local group = build.skillsTab.socketGroupList[1]
++			group.slot = slot ~= false and "Weapon 1" or nil
++			group.imbuedSupport = imbuedSupport
++			build.skillsTab:RebuildImbuedSupportBySlot()
++			build.skillsTab:SetDisplayGroup(group)
++			build.buildFlag = true
++			runCallback("OnFrame")
++			local tooltip = new("Tooltip"):Tooltip()
++			build.skillsTab:AddSocketGroupTooltip(tooltip, group)
++			local lines = {}
++			for _, line in ipairs(tooltip.lines) do
++				table.insert(lines, line.text and StripEscapes(line.text) or "")
++			end
++			return StripEscapes(build.skillsTab.controls.imbuedSupportStatus:GetProperty("label")), group, table.concat(lines, "\n")
++		end
++
++		it("shows the skills that get it", function()
++			local status, group, tooltip = setup("Fireball 20/0  1\nMolten Shell 20/0  1\nArc 20/0  1", "Spell Echo")
++			assert.are.equals("Supports: Fireball, Arc", status)
++			local _, gems = build.skillsTab:GetImbuedSupportedSkills(group)
++			assert.is_true(gems[group.gemList[1]])
++			assert.is_nil(gems[group.gemList[2]])
++			assert.is_true(gems[group.gemList[3]])
++			local _, count = tooltip:gsub("Spell Echo 1/0 %(Imbued%)", "")
++			assert.are.equals(2, count)
++			-- drawing highlights the gems, and must not fail
++			build.viewMode = "SKILLS"
++			runCallback("OnFrame")
++		end)
++
++		it("shows why no skill gets it", function()
++			local status, group, tooltip = setup("Fireball 20/0  1", "Melee Physical Damage")
++			assert.are.equals("Can't support any skill in this group", status)
++			assert.is_truthy(tooltip:find("Can't support any skill in this group", 1, true))
++			group.enabled = false
++			build.skillsTab:PasteSocketGroup("Arc 20/0  1")
++			build.mainSocketGroup = 2
++			build.buildFlag = true
++			runCallback("OnFrame")
++			assert.is_truthy(build.skillsTab:GetImbuedSupportStatus(group):find("disabled", 1, true))
++		end)
++
++		it("shows if a linked support replaces it", function()
++			assert.is_truthy(setup("Fireball 20/0  1\nSpell Echo 20/0  1", "Spell Echo"):find("replaced by the linked Spell Echo", 1, true))
++		end)
++
++		it("shows nothing without one", function()
++			assert.are.equals("", (setup("Fireball 20/0  1")))
++		end)
++	end)
 +end)
 diff --git a/src/Classes/GemSelectControl.lua b/src/Classes/GemSelectControl.lua
-index 314ab86..437507f 100644
+index 314ab86..fe9bb9b 100644
 --- a/src/Classes/GemSelectControl.lua
 +++ b/src/Classes/GemSelectControl.lua
 @@ -567,7 +567,7 @@ function GemSelectClass:Draw(viewPort, noTooltip)
@@ -558,6 +614,26 @@ index 314ab86..437507f 100644
  			DrawString(0, y, "LEFT", height - 4, "VAR", gemText)
  			if gemData then
  				if gemData.grantedEffect.support and self.sortCache.canSupport[gemId] and self.sortCache.dpsColor[gemId] ~= "" then
+@@ -629,9 +629,16 @@ function GemSelectClass:Draw(viewPort, noTooltip)
+ 			hoverControl = self.skillsTab:GetMouseOverControl()
+ 		end
+ 		if hoverControl and hoverControl._className == "GemSelectControl" then
+-			local thisGem = self.skillsTab.displayGroup.gemList[self.index]
+-			local hoverGem = self.skillsTab.displayGroup.gemList[hoverControl.index]
+-			if thisGem and hoverGem and thisGem.enabled and hoverGem.enabled and thisGem.gemData and hoverGem.gemData and
++			-- the index of the imbued dropdown isn't the one of a gem
++			local thisGem = not self.imbuedSelect and self.skillsTab.displayGroup.gemList[self.index]
++			local hoverGem = not hoverControl.imbuedSelect and self.skillsTab.displayGroup.gemList[hoverControl.index]
++			if self.imbuedSelect ~= hoverControl.imbuedSelect then
++				local _, supportedGems = self.skillsTab:GetImbuedSupportedSkills(self.skillsTab.displayGroup)
++				if supportedGems[thisGem or hoverGem] then
++					SetDrawColor(0.33, 1, 0.33, 0.25)
++					DrawImage(nil, x, y, width, height)
++				end
++			elseif thisGem and hoverGem and thisGem.enabled and hoverGem.enabled and thisGem.gemData and hoverGem.gemData and
+ 			  (self:CheckSupporting(thisGem, hoverGem) or self:CheckSupporting(hoverGem, thisGem)) then
+ 			   SetDrawColor(0.33, 1, 0.33, 0.25)
+ 			   DrawImage(nil, x, y, width, height)
 diff --git a/src/Classes/Item.lua b/src/Classes/Item.lua
 index 01c44c0..0343226 100644
 --- a/src/Classes/Item.lua
@@ -1464,6 +1540,125 @@ index cbbb327..7741200 100644
  	end
  end
  
+diff --git a/src/Classes/SkillsTab.lua b/src/Classes/SkillsTab.lua
+index 04d3834..8fefe46 100644
+--- a/src/Classes/SkillsTab.lua
++++ b/src/Classes/SkillsTab.lua
+@@ -367,6 +367,9 @@ function SkillsTabClass:SkillsTab(build)
+ 		return isImbuedEnabled()
+ 	end
+ 	self.controls.imbuedSupportClear.tooltipText = "Remove this imbued support."
++	self.controls.imbuedSupportStatus = new("LabelControl"):LabelControl({ "LEFT", self.controls.imbuedSupportClear, "RIGHT" }, { 8, 0, 0, 16 }, function()
++		return self:GetImbuedSupportStatus(self.displayGroup) or ""
++	end)
+ 
+ 	self.controls.groupCountLabel = new("LabelControl"):LabelControl({ "LEFT", self.controls.includeInFullDPS, "RIGHT" }, { 16, 0, 0, 16 }, "^7Count:")
+ 	self.controls.groupCountLabel.shown = function()
+@@ -1317,6 +1320,71 @@ function SkillsTabClass:SetDisplayGroup(socketGroup)
+ 	end
+ end
+ 
++-- Returns the names of the skills that the imbued support of the group supports, and a set of their gems.
++-- Like a linked support, it supports all skills in the group that it can, and skills granted by the item
++---@param socketGroup table
++---@return string[], table<table, boolean>
++function SkillsTabClass:GetImbuedSupportedSkills(socketGroup)
++	local names = { }
++	local gems = { }
++	if not socketGroup.imbuedSupport or not socketGroup.slot then
++		return names, gems
++	end
++	local seen = { }
++	for _, group in ipairs(self.socketGroupList) do
++		for _, activeSkill in ipairs(group.displaySkillList or { }) do
++			for _, skillEffect in ipairs(activeSkill.effectList) do
++				if skillEffect.imbuedSlot == socketGroup.slot then
++					local activeEffect = activeSkill.activeEffect
++					local name = activeEffect.grantedEffect.name
++					if not seen[name] then
++						seen[name] = true
++						t_insert(names, data.skillColorMap[activeEffect.grantedEffect.color] .. name)
++					end
++					if activeEffect.srcInstance then
++						gems[activeEffect.srcInstance] = true
++					end
++					break
++				end
++			end
++		end
++	end
++	return names, gems
++end
++
++-- Returns which skills the imbued support of the group supports, or why it doesn't support any
++---@param socketGroup table
++---@return string? @nil if the group has no imbued support
++function SkillsTabClass:GetImbuedSupportStatus(socketGroup)
++	if not socketGroup or socketGroup.source or not socketGroup.imbuedSupport or not socketGroup.displaySkillList then
++		return
++	end
++	local names = self:GetImbuedSupportedSkills(socketGroup)
++	if names[1] then
++		local shown = table.concat(names, "^7, ", 1, m_min(#names, 3))
++		return "^7Supports: " .. shown .. (#names > 3 and "^7 and " .. #names - 3 .. " more" or "")
++	elseif not socketGroup.slot then
++		return colorCodes.WARNING .. "Not used: set \"Socketed in\""
++	elseif not socketGroup.enabled or not socketGroup.slotEnabled then
++		return "^8Not used: this group is disabled"
++	elseif not socketGroup.displaySkillList[1] then
++		return "^8Not used: no active skill in this group"
++	end
++	local gem = self:FindImbuedSupport(socketGroup.imbuedSupport)
++	if not gem then
++		return colorCodes.WARNING .. "Not used: unknown support"
++	end
++	-- the same support, or its better version, can be linked as well
++	for _, activeSkill in ipairs(socketGroup.displaySkillList) do
++		for _, skillEffect in ipairs(activeSkill.effectList) do
++			if skillEffect.grantedEffect.id == gem.grantedEffect.id or skillEffect.grantedEffect.plusVersionOf == gem.grantedEffect.id then
++				return colorCodes.WARNING .. "Not used: replaced by the linked " .. skillEffect.grantedEffect.name
++			end
++		end
++	end
++	return colorCodes.NEGATIVE .. "Can't support any skill in this group"
++end
++
+ function SkillsTabClass:AddSocketGroupTooltip(tooltip, socketGroup)
+ 	if socketGroup.explodeSources then
+ 		for _, source in ipairs(socketGroup.explodeSources) do
+@@ -1343,13 +1411,14 @@ function SkillsTabClass:AddSocketGroupTooltip(tooltip, socketGroup)
+ 		end
+ 		tooltip:AddLine(16, "^7Active Skill #"..index..":")
+ 		for _, skillEffect in ipairs(activeSkill.effectList) do
+-			tooltip:AddLine(20, string.format("%s%s ^7%d%s/%d%s",
++			tooltip:AddLine(20, string.format("%s%s ^7%d%s/%d%s%s",
+ 				data.skillColorMap[skillEffect.grantedEffect.color],
+ 				skillEffect.grantedEffect.name,
+ 				skillEffect.srcInstance and skillEffect.srcInstance.level or skillEffect.level,
+ 				(skillEffect.srcInstance and skillEffect.level > skillEffect.srcInstance.level) and colorCodes.MAGIC.."+"..(skillEffect.level - skillEffect.srcInstance.level).."^7" or "",
+ 				skillEffect.srcInstance and skillEffect.srcInstance.quality or skillEffect.quality,
+-				(skillEffect.srcInstance and skillEffect.quality > skillEffect.srcInstance.quality) and colorCodes.MAGIC.."+"..(skillEffect.quality - skillEffect.srcInstance.quality).."^7" or ""
++				(skillEffect.srcInstance and skillEffect.quality > skillEffect.srcInstance.quality) and colorCodes.MAGIC.."+"..(skillEffect.quality - skillEffect.srcInstance.quality).."^7" or "",
++				skillEffect.imbuedSlot and colorCodes.CRAFTED .. " (Imbued)" or ""
+ 			))
+ 			if skillEffect.srcInstance then
+ 				gemShown[skillEffect.srcInstance] = true
+@@ -1406,6 +1475,15 @@ function SkillsTabClass:AddSocketGroupTooltip(tooltip, socketGroup)
+ 			))
+ 		end
+ 	end
++	-- the active skills above show the imbued support if they have it
++	if socketGroup.imbuedSupport and not self:GetImbuedSupportedSkills(socketGroup)[1] then
++		local status = self:GetImbuedSupportStatus(socketGroup)
++		if status then
++			tooltip:AddSeparator(10)
++			tooltip:AddLine(16, colorCodes.CRAFTED .. "Imbued Support: ^7" .. socketGroup.imbuedSupport)
++			tooltip:AddLine(16, status)
++		end
++	end
+ end
+ 
+ function SkillsTabClass:CreateUndoState()
 diff --git a/src/Data/EnchantmentRing.lua b/src/Data/EnchantmentRing.lua
 new file mode 100644
 index 0000000..fb3d57d
@@ -3286,6 +3481,40 @@ index b324c47..a028345 100644
  		popupHeight = popupHeight - 20
  	end
  	main:OpenPopup(710, popupHeight, "Add Implicit to Item", controls, "save", sourceList[controls.source.selIndex].sourceId == "CUSTOM" and "custom")
+diff --git a/src/Modules/CalcSetup.lua b/src/Modules/CalcSetup.lua
+index e6535b0..f0f2bc2 100644
+--- a/src/Modules/CalcSetup.lua
++++ b/src/Modules/CalcSetup.lua
+@@ -1703,7 +1703,7 @@ function calcs.initEnv(build, mode, override, specEnv)
+ 					t_insert(targetListList, supportLists[group])
+ 				end
+ 
+-				local function addExtraSupports(value, grantedEffect, level)
++				local function addExtraSupports(value, grantedEffect, level, imbuedSlot)
+ 					local grantedEffect = grantedEffect or env.data.skills[value.skillId]
+ 					-- Some skill gems share the same name as support gems, e.g. Barrage.
+ 					-- Since a support gem is expected here, if the first lookup returns a skill, then
+@@ -1728,6 +1728,7 @@ function calcs.initEnv(build, mode, override, specEnv)
+ 								appliesToGrantedSkills = value and value.appliesToGrantedSkills,
+ 								quality = 0,
+ 								enabled = true,
++								imbuedSlot = imbuedSlot,
+ 							}, targetList, env.mode)
+ 						end
+ 					end
+@@ -1742,10 +1743,10 @@ function calcs.initEnv(build, mode, override, specEnv)
+ 				-- if the slot has an imbued support, add it as an ExtraSupport
+ 				if build.skillsTab.imbuedSupportBySlot and build.skillsTab.imbuedSupportBySlot[slotName] and group.imbuedSupport then
+ 					local imbuedSupport = build.skillsTab.imbuedSupportBySlot[slotName]
+-					addExtraSupports(nil, imbuedSupport, 1)
++					addExtraSupports(nil, imbuedSupport, 1, group.slot)
+ 					local imbuedGemData = env.data.gems[env.data.gemForSkill[imbuedSupport]]
+ 					if imbuedGemData and imbuedGemData.secondaryGrantedEffect and imbuedGemData.secondaryGrantedEffect.support then
+-						addExtraSupports(nil, imbuedGemData.secondaryGrantedEffect, 1)
++						addExtraSupports(nil, imbuedGemData.secondaryGrantedEffect, 1, group.slot)
+ 					end
+ 				end
+ 
 diff --git a/src/Modules/Data.lua b/src/Modules/Data.lua
 index d3aa27f..0615272 100644
 --- a/src/Modules/Data.lua
