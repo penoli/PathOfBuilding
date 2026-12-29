@@ -629,9 +629,16 @@ function GemSelectClass:Draw(viewPort, noTooltip)
 			hoverControl = self.skillsTab:GetMouseOverControl()
 		end
 		if hoverControl and hoverControl._className == "GemSelectControl" then
-			local thisGem = self.skillsTab.displayGroup.gemList[self.index]
-			local hoverGem = self.skillsTab.displayGroup.gemList[hoverControl.index]
-			if thisGem and hoverGem and thisGem.enabled and hoverGem.enabled and thisGem.gemData and hoverGem.gemData and
+			-- the index of the imbued dropdown isn't the one of a gem
+			local thisGem = not self.imbuedSelect and self.skillsTab.displayGroup.gemList[self.index]
+			local hoverGem = not hoverControl.imbuedSelect and self.skillsTab.displayGroup.gemList[hoverControl.index]
+			if self.imbuedSelect ~= hoverControl.imbuedSelect then
+				local _, supportedGems = self.skillsTab:GetImbuedSupportedSkills(self.skillsTab.displayGroup)
+				if supportedGems[thisGem or hoverGem] then
+					SetDrawColor(0.33, 1, 0.33, 0.25)
+					DrawImage(nil, x, y, width, height)
+				end
+			elseif thisGem and hoverGem and thisGem.enabled and hoverGem.enabled and thisGem.gemData and hoverGem.gemData and
 			  (self:CheckSupporting(thisGem, hoverGem) or self:CheckSupporting(hoverGem, thisGem)) then
 			   SetDrawColor(0.33, 1, 0.33, 0.25)
 			   DrawImage(nil, x, y, width, height)

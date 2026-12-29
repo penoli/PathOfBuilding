@@ -367,6 +367,9 @@ function SkillsTabClass:SkillsTab(build)
 		return isImbuedEnabled()
 	end
 	self.controls.imbuedSupportClear.tooltipText = "Remove this imbued support."
+	self.controls.imbuedSupportStatus = new("LabelControl"):LabelControl({ "LEFT", self.controls.imbuedSupportClear, "RIGHT" }, { 8, 0, 0, 16 }, function()
+		return self:GetImbuedSupportStatus(self.displayGroup) or ""
+	end)
 
 	self.controls.groupCountLabel = new("LabelControl"):LabelControl({ "LEFT", self.controls.includeInFullDPS, "RIGHT" }, { 16, 0, 0, 16 }, "^7Count:")
 	self.controls.groupCountLabel.shown = function()
@@ -1317,6 +1320,71 @@ function SkillsTabClass:SetDisplayGroup(socketGroup)
 	end
 end
 
+-- Returns the names of the skills that the imbued support of the group supports, and a set of their gems.
+-- Like a linked support, it supports all skills in the group that it can, and skills granted by the item
+---@param socketGroup table
+---@return string[], table<table, boolean>
+function SkillsTabClass:GetImbuedSupportedSkills(socketGroup)
+	local names = { }
+	local gems = { }
+	if not socketGroup.imbuedSupport or not socketGroup.slot then
+		return names, gems
+	end
+	local seen = { }
+	for _, group in ipairs(self.socketGroupList) do
+		for _, activeSkill in ipairs(group.displaySkillList or { }) do
+			for _, skillEffect in ipairs(activeSkill.effectList) do
+				if skillEffect.imbuedSlot == socketGroup.slot then
+					local activeEffect = activeSkill.activeEffect
+					local name = activeEffect.grantedEffect.name
+					if not seen[name] then
+						seen[name] = true
+						t_insert(names, data.skillColorMap[activeEffect.grantedEffect.color] .. name)
+					end
+					if activeEffect.srcInstance then
+						gems[activeEffect.srcInstance] = true
+					end
+					break
+				end
+			end
+		end
+	end
+	return names, gems
+end
+
+-- Returns which skills the imbued support of the group supports, or why it doesn't support any
+---@param socketGroup table
+---@return string? @nil if the group has no imbued support
+function SkillsTabClass:GetImbuedSupportStatus(socketGroup)
+	if not socketGroup or socketGroup.source or not socketGroup.imbuedSupport or not socketGroup.displaySkillList then
+		return
+	end
+	local names = self:GetImbuedSupportedSkills(socketGroup)
+	if names[1] then
+		local shown = table.concat(names, "^7, ", 1, m_min(#names, 3))
+		return "^7Supports: " .. shown .. (#names > 3 and "^7 and " .. #names - 3 .. " more" or "")
+	elseif not socketGroup.slot then
+		return colorCodes.WARNING .. "Not used: set \"Socketed in\""
+	elseif not socketGroup.enabled or not socketGroup.slotEnabled then
+		return "^8Not used: this group is disabled"
+	elseif not socketGroup.displaySkillList[1] then
+		return "^8Not used: no active skill in this group"
+	end
+	local gem = self:FindImbuedSupport(socketGroup.imbuedSupport)
+	if not gem then
+		return colorCodes.WARNING .. "Not used: unknown support"
+	end
+	-- the same support, or its better version, can be linked as well
+	for _, activeSkill in ipairs(socketGroup.displaySkillList) do
+		for _, skillEffect in ipairs(activeSkill.effectList) do
+			if skillEffect.grantedEffect.id == gem.grantedEffect.id or skillEffect.grantedEffect.plusVersionOf == gem.grantedEffect.id then
+				return colorCodes.WARNING .. "Not used: replaced by the linked " .. skillEffect.grantedEffect.name
+			end
+		end
+	end
+	return colorCodes.NEGATIVE .. "Can't support any skill in this group"
+end
+
 function SkillsTabClass:AddSocketGroupTooltip(tooltip, socketGroup)
 	if socketGroup.explodeSources then
 		for _, source in ipairs(socketGroup.explodeSources) do
@@ -1343,13 +1411,14 @@ function SkillsTabClass:AddSocketGroupTooltip(tooltip, socketGroup)
 		end
 		tooltip:AddLine(16, "^7Active Skill #"..index..":")
 		for _, skillEffect in ipairs(activeSkill.effectList) do
-			tooltip:AddLine(20, string.format("%s%s ^7%d%s/%d%s",
+			tooltip:AddLine(20, string.format("%s%s ^7%d%s/%d%s%s",
 				data.skillColorMap[skillEffect.grantedEffect.color],
 				skillEffect.grantedEffect.name,
 				skillEffect.srcInstance and skillEffect.srcInstance.level or skillEffect.level,
 				(skillEffect.srcInstance and skillEffect.level > skillEffect.srcInstance.level) and colorCodes.MAGIC.."+"..(skillEffect.level - skillEffect.srcInstance.level).."^7" or "",
 				skillEffect.srcInstance and skillEffect.srcInstance.quality or skillEffect.quality,
-				(skillEffect.srcInstance and skillEffect.quality > skillEffect.srcInstance.quality) and colorCodes.MAGIC.."+"..(skillEffect.quality - skillEffect.srcInstance.quality).."^7" or ""
+				(skillEffect.srcInstance and skillEffect.quality > skillEffect.srcInstance.quality) and colorCodes.MAGIC.."+"..(skillEffect.quality - skillEffect.srcInstance.quality).."^7" or "",
+				skillEffect.imbuedSlot and colorCodes.CRAFTED .. " (Imbued)" or ""
 			))
 			if skillEffect.srcInstance then
 				gemShown[skillEffect.srcInstance] = true
@@ -1404,6 +1473,15 @@ function SkillsTabClass:AddSocketGroupTooltip(tooltip, socketGroup)
 				displayEffect.quality > gemInstance.quality and colorCodes.MAGIC .. "+" .. (displayEffect.quality - gemInstance.quality) .. "^7" or "",
 				reason
 			))
+		end
+	end
+	-- the active skills above show the imbued support if they have it
+	if socketGroup.imbuedSupport and not self:GetImbuedSupportedSkills(socketGroup)[1] then
+		local status = self:GetImbuedSupportStatus(socketGroup)
+		if status then
+			tooltip:AddSeparator(10)
+			tooltip:AddLine(16, colorCodes.CRAFTED .. "Imbued Support: ^7" .. socketGroup.imbuedSupport)
+			tooltip:AddLine(16, status)
 		end
 	end
 end

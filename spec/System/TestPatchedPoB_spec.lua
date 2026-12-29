@@ -538,4 +538,60 @@ describe("TestPatchedPoB", function()
 			end
 		end)
 	end)
+
+	describe("imbued support", function()
+		local function setup(gems, imbuedSupport, slot, item)
+			itemsTab:CreateDisplayItemFromRaw(item or "Test Subject\nImbued Wand\nSockets: B-B-B")
+			itemsTab:AddDisplayItem()
+			build.skillsTab:PasteSocketGroup(gems)
+			local group = build.skillsTab.socketGroupList[1]
+			group.slot = slot ~= false and "Weapon 1" or nil
+			group.imbuedSupport = imbuedSupport
+			build.skillsTab:RebuildImbuedSupportBySlot()
+			build.skillsTab:SetDisplayGroup(group)
+			build.buildFlag = true
+			runCallback("OnFrame")
+			local tooltip = new("Tooltip"):Tooltip()
+			build.skillsTab:AddSocketGroupTooltip(tooltip, group)
+			local lines = {}
+			for _, line in ipairs(tooltip.lines) do
+				table.insert(lines, line.text and StripEscapes(line.text) or "")
+			end
+			return StripEscapes(build.skillsTab.controls.imbuedSupportStatus:GetProperty("label")), group, table.concat(lines, "\n")
+		end
+
+		it("shows the skills that get it", function()
+			local status, group, tooltip = setup("Fireball 20/0  1\nMolten Shell 20/0  1\nArc 20/0  1", "Spell Echo")
+			assert.are.equals("Supports: Fireball, Arc", status)
+			local _, gems = build.skillsTab:GetImbuedSupportedSkills(group)
+			assert.is_true(gems[group.gemList[1]])
+			assert.is_nil(gems[group.gemList[2]])
+			assert.is_true(gems[group.gemList[3]])
+			local _, count = tooltip:gsub("Spell Echo 1/0 %(Imbued%)", "")
+			assert.are.equals(2, count)
+			-- drawing highlights the gems, and must not fail
+			build.viewMode = "SKILLS"
+			runCallback("OnFrame")
+		end)
+
+		it("shows why no skill gets it", function()
+			local status, group, tooltip = setup("Fireball 20/0  1", "Melee Physical Damage")
+			assert.are.equals("Can't support any skill in this group", status)
+			assert.is_truthy(tooltip:find("Can't support any skill in this group", 1, true))
+			group.enabled = false
+			build.skillsTab:PasteSocketGroup("Arc 20/0  1")
+			build.mainSocketGroup = 2
+			build.buildFlag = true
+			runCallback("OnFrame")
+			assert.is_truthy(build.skillsTab:GetImbuedSupportStatus(group):find("disabled", 1, true))
+		end)
+
+		it("shows if a linked support replaces it", function()
+			assert.is_truthy(setup("Fireball 20/0  1\nSpell Echo 20/0  1", "Spell Echo"):find("replaced by the linked Spell Echo", 1, true))
+		end)
+
+		it("shows nothing without one", function()
+			assert.are.equals("", (setup("Fireball 20/0  1")))
+		end)
+	end)
 end)

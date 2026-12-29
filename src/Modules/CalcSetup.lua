@@ -1703,7 +1703,7 @@ function calcs.initEnv(build, mode, override, specEnv)
 					t_insert(targetListList, supportLists[group])
 				end
 
-				local function addExtraSupports(value, grantedEffect, level)
+				local function addExtraSupports(value, grantedEffect, level, imbuedSlot)
 					local grantedEffect = grantedEffect or env.data.skills[value.skillId]
 					-- Some skill gems share the same name as support gems, e.g. Barrage.
 					-- Since a support gem is expected here, if the first lookup returns a skill, then
@@ -1728,6 +1728,7 @@ function calcs.initEnv(build, mode, override, specEnv)
 								appliesToGrantedSkills = value and value.appliesToGrantedSkills,
 								quality = 0,
 								enabled = true,
+								imbuedSlot = imbuedSlot,
 							}, targetList, env.mode)
 						end
 					end
@@ -1742,10 +1743,10 @@ function calcs.initEnv(build, mode, override, specEnv)
 				-- if the slot has an imbued support, add it as an ExtraSupport
 				if build.skillsTab.imbuedSupportBySlot and build.skillsTab.imbuedSupportBySlot[slotName] and group.imbuedSupport then
 					local imbuedSupport = build.skillsTab.imbuedSupportBySlot[slotName]
-					addExtraSupports(nil, imbuedSupport, 1)
+					addExtraSupports(nil, imbuedSupport, 1, group.slot)
 					local imbuedGemData = env.data.gems[env.data.gemForSkill[imbuedSupport]]
 					if imbuedGemData and imbuedGemData.secondaryGrantedEffect and imbuedGemData.secondaryGrantedEffect.support then
-						addExtraSupports(nil, imbuedGemData.secondaryGrantedEffect, 1)
+						addExtraSupports(nil, imbuedGemData.secondaryGrantedEffect, 1, group.slot)
 					end
 				end
 
