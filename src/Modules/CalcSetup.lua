@@ -1664,7 +1664,8 @@ function calcs.initEnv(build, mode, override, specEnv)
 		local socketIndexByGem = {}
 		local slotSocketedCounts = {}
 		for _, group in ipairs(build.skillsTab.socketGroupList) do
-			if group.slot then
+			-- skills granted by the item aren't in a socket
+			if group.slot and not group.source then
 				local socketOffset = slotSocketedCounts[group.slot] or 0
 				for gemIndex, gemInstance in ipairs(group.gemList) do
 					socketIndexByGem[gemInstance] = socketOffset + gemIndex

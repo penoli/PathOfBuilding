@@ -594,4 +594,39 @@ describe("TestPatchedPoB", function()
 			assert.are.equals("", (setup("Fireball 20/0  1")))
 		end)
 	end)
+
+	it("doesn't count skills granted by the item as socketed gems", function()
+		-- a skill that only items grant, and one that is also a gem
+		for _, skillName in ipairs({ "Summon Bestial Rhoa", "Fireball" }) do
+			newBuild()
+			itemsTab = build.itemsTab
+			itemsTab:CreateDisplayItemFromRaw("Rarity: RARE\nX\nAstral Plate\nSockets: R-R-R-R-R-R\nImplicits: 0\nGrants Level 20 " .. skillName .. " Skill")
+			itemsTab:AddDisplayItem()
+			runCallback("OnFrame")
+			build.skillsTab:PasteSocketGroup("Slot: Body Armour\nFireball 20/0  1\nSpell Echo 20/0  1\nControlled Destruction 20/0  1\nAdded Fire Damage 20/0  1\nInspiration 20/0  1\nFaster Casting 20/0  1")
+			local groups = build.skillsTab.socketGroupList
+			assert.is_truthy(groups[1].source)
+			local group = groups[2]
+			build.mainSocketGroup = 2
+			build.skillsTab:SetDisplayGroup(group)
+			build.skillsTab.controls.optimiseSockets.onClick()
+			runCallback("OnFrame")
+
+			local sockets = itemsTab.items[itemsTab.slots["Body Armour"].selItemId].sockets
+			local colours = ""
+			for _, socket in ipairs(sockets) do
+				colours = colours .. socket.color
+				assert.are.equals(sockets[1].group, socket.group)
+			end
+			assert.are.equals("BBBRRB", colours)
+			for _, gem in ipairs(group.gemList) do
+				assert.is_true(gem.matchesSocket)
+			end
+			assert.is_false(build.skillsTab.controls.optimiseSockets:IsEnabled())
+			-- the quality for the matching colour is in the calculation as well
+			for _, skillEffect in ipairs(build.calcsTab.mainEnv.player.mainSkill.effectList) do
+				assert.are.equals(10, skillEffect.socketQuality, skillEffect.grantedEffect.name)
+			end
+		end
+	end)
 end)
