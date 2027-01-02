@@ -1,9 +1,9 @@
 diff --git a/spec/System/TestPatchedPoB_spec.lua b/spec/System/TestPatchedPoB_spec.lua
 new file mode 100644
-index 0000000..1db2e9c
+index 0000000..dfeb543
 --- /dev/null
 +++ b/spec/System/TestPatchedPoB_spec.lua
-@@ -0,0 +1,597 @@
+@@ -0,0 +1,632 @@
 +-- Tests for the changes this patched version makes to Path of Building
 +describe("TestPatchedPoB", function()
 +	local itemsTab
@@ -599,6 +599,41 @@ index 0000000..1db2e9c
 +		it("shows nothing without one", function()
 +			assert.are.equals("", (setup("Fireball 20/0  1")))
 +		end)
++	end)
++
++	it("doesn't count skills granted by the item as socketed gems", function()
++		-- a skill that only items grant, and one that is also a gem
++		for _, skillName in ipairs({ "Summon Bestial Rhoa", "Fireball" }) do
++			newBuild()
++			itemsTab = build.itemsTab
++			itemsTab:CreateDisplayItemFromRaw("Rarity: RARE\nX\nAstral Plate\nSockets: R-R-R-R-R-R\nImplicits: 0\nGrants Level 20 " .. skillName .. " Skill")
++			itemsTab:AddDisplayItem()
++			runCallback("OnFrame")
++			build.skillsTab:PasteSocketGroup("Slot: Body Armour\nFireball 20/0  1\nSpell Echo 20/0  1\nControlled Destruction 20/0  1\nAdded Fire Damage 20/0  1\nInspiration 20/0  1\nFaster Casting 20/0  1")
++			local groups = build.skillsTab.socketGroupList
++			assert.is_truthy(groups[1].source)
++			local group = groups[2]
++			build.mainSocketGroup = 2
++			build.skillsTab:SetDisplayGroup(group)
++			build.skillsTab.controls.optimiseSockets.onClick()
++			runCallback("OnFrame")
++
++			local sockets = itemsTab.items[itemsTab.slots["Body Armour"].selItemId].sockets
++			local colours = ""
++			for _, socket in ipairs(sockets) do
++				colours = colours .. socket.color
++				assert.are.equals(sockets[1].group, socket.group)
++			end
++			assert.are.equals("BBBRRB", colours)
++			for _, gem in ipairs(group.gemList) do
++				assert.is_true(gem.matchesSocket)
++			end
++			assert.is_false(build.skillsTab.controls.optimiseSockets:IsEnabled())
++			-- the quality for the matching colour is in the calculation as well
++			for _, skillEffect in ipairs(build.calcsTab.mainEnv.player.mainSkill.effectList) do
++				assert.are.equals(10, skillEffect.socketQuality, skillEffect.grantedEffect.name)
++			end
++		end
 +	end)
 +end)
 diff --git a/src/Classes/GemSelectControl.lua b/src/Classes/GemSelectControl.lua
@@ -1541,10 +1576,29 @@ index cbbb327..7741200 100644
  end
  
 diff --git a/src/Classes/SkillsTab.lua b/src/Classes/SkillsTab.lua
-index 04d3834..8fefe46 100644
+index 04d3834..ff77f16 100644
 --- a/src/Classes/SkillsTab.lua
 +++ b/src/Classes/SkillsTab.lua
-@@ -367,6 +367,9 @@ function SkillsTabClass:SkillsTab(build)
+@@ -267,7 +267,8 @@ function SkillsTabClass:SkillsTab(build)
+ 		item.sockets = {}
+ 		for _, group in ipairs(self.socketGroupList) do
+ 			local colours = { "R", "G", "B" }
+-			if group.slot == groupSlot.slotName then
++			-- skills granted by the item aren't in a socket
++			if group.slot == groupSlot.slotName and not group.source then
+ 				for _, gem in ipairs(group.gemList) do
+ 					local grantedEffect = gem.grantedEffect or (gem.gemData and gem.gemData.grantedEffect)
+ 					if grantedEffect and maxSockets > 0 then
+@@ -298,7 +299,7 @@ function SkillsTabClass:SkillsTab(build)
+ 		end
+ 		local maxSockets = getSocketCounts(item)
+ 		for _, group in ipairs(self.socketGroupList) do
+-			if group.slot == groupSlot.slotName then
++			if group.slot == groupSlot.slotName and not group.source then
+ 				for _, gem in ipairs(group.gemList) do
+ 					if (gem.grantedEffect or (gem.gemData and gem.gemData.grantedEffect)) and maxSockets > 0 then
+ 						if not gem.matchesSocket then
+@@ -367,6 +368,9 @@ function SkillsTabClass:SkillsTab(build)
  		return isImbuedEnabled()
  	end
  	self.controls.imbuedSupportClear.tooltipText = "Remove this imbued support."
@@ -1554,7 +1608,16 @@ index 04d3834..8fefe46 100644
  
  	self.controls.groupCountLabel = new("LabelControl"):LabelControl({ "LEFT", self.controls.includeInFullDPS, "RIGHT" }, { 16, 0, 0, 16 }, "^7Count:")
  	self.controls.groupCountLabel.shown = function()
-@@ -1317,6 +1320,71 @@ function SkillsTabClass:SetDisplayGroup(socketGroup)
+@@ -1251,7 +1255,7 @@ function SkillsTabClass:UpdateSocketGroups()
+ 		for _, gemInstance in ipairs(socketGroup.gemList) do
+ 			gemInstance.matchesSocket = false
+ 		end
+-		if socketGroup.slot then
++		if socketGroup.slot and not socketGroup.source then
+ 			local gemOffset = (slotSocketedCounts[socketGroup.slot] or 0)
+ 			for i, gemInstance in ipairs(socketGroup.gemList) do
+ 				-- add quality for matching sockets by looking up linked item
+@@ -1317,6 +1321,71 @@ function SkillsTabClass:SetDisplayGroup(socketGroup)
  	end
  end
  
@@ -1626,7 +1689,7 @@ index 04d3834..8fefe46 100644
  function SkillsTabClass:AddSocketGroupTooltip(tooltip, socketGroup)
  	if socketGroup.explodeSources then
  		for _, source in ipairs(socketGroup.explodeSources) do
-@@ -1343,13 +1411,14 @@ function SkillsTabClass:AddSocketGroupTooltip(tooltip, socketGroup)
+@@ -1343,13 +1412,14 @@ function SkillsTabClass:AddSocketGroupTooltip(tooltip, socketGroup)
  		end
  		tooltip:AddLine(16, "^7Active Skill #"..index..":")
  		for _, skillEffect in ipairs(activeSkill.effectList) do
@@ -1643,7 +1706,7 @@ index 04d3834..8fefe46 100644
  			))
  			if skillEffect.srcInstance then
  				gemShown[skillEffect.srcInstance] = true
-@@ -1406,6 +1475,15 @@ function SkillsTabClass:AddSocketGroupTooltip(tooltip, socketGroup)
+@@ -1406,6 +1476,15 @@ function SkillsTabClass:AddSocketGroupTooltip(tooltip, socketGroup)
  			))
  		end
  	end
@@ -3482,10 +3545,20 @@ index b324c47..a028345 100644
  	end
  	main:OpenPopup(710, popupHeight, "Add Implicit to Item", controls, "save", sourceList[controls.source.selIndex].sourceId == "CUSTOM" and "custom")
 diff --git a/src/Modules/CalcSetup.lua b/src/Modules/CalcSetup.lua
-index e6535b0..f0f2bc2 100644
+index e6535b0..86afaa2 100644
 --- a/src/Modules/CalcSetup.lua
 +++ b/src/Modules/CalcSetup.lua
-@@ -1703,7 +1703,7 @@ function calcs.initEnv(build, mode, override, specEnv)
+@@ -1664,7 +1664,8 @@ function calcs.initEnv(build, mode, override, specEnv)
+ 		local socketIndexByGem = {}
+ 		local slotSocketedCounts = {}
+ 		for _, group in ipairs(build.skillsTab.socketGroupList) do
+-			if group.slot then
++			-- skills granted by the item aren't in a socket
++			if group.slot and not group.source then
+ 				local socketOffset = slotSocketedCounts[group.slot] or 0
+ 				for gemIndex, gemInstance in ipairs(group.gemList) do
+ 					socketIndexByGem[gemInstance] = socketOffset + gemIndex
+@@ -1703,7 +1704,7 @@ function calcs.initEnv(build, mode, override, specEnv)
  					t_insert(targetListList, supportLists[group])
  				end
  
@@ -3494,7 +3567,7 @@ index e6535b0..f0f2bc2 100644
  					local grantedEffect = grantedEffect or env.data.skills[value.skillId]
  					-- Some skill gems share the same name as support gems, e.g. Barrage.
  					-- Since a support gem is expected here, if the first lookup returns a skill, then
-@@ -1728,6 +1728,7 @@ function calcs.initEnv(build, mode, override, specEnv)
+@@ -1728,6 +1729,7 @@ function calcs.initEnv(build, mode, override, specEnv)
  								appliesToGrantedSkills = value and value.appliesToGrantedSkills,
  								quality = 0,
  								enabled = true,
@@ -3502,7 +3575,7 @@ index e6535b0..f0f2bc2 100644
  							}, targetList, env.mode)
  						end
  					end
-@@ -1742,10 +1743,10 @@ function calcs.initEnv(build, mode, override, specEnv)
+@@ -1742,10 +1744,10 @@ function calcs.initEnv(build, mode, override, specEnv)
  				-- if the slot has an imbued support, add it as an ExtraSupport
  				if build.skillsTab.imbuedSupportBySlot and build.skillsTab.imbuedSupportBySlot[slotName] and group.imbuedSupport then
  					local imbuedSupport = build.skillsTab.imbuedSupportBySlot[slotName]
