@@ -705,6 +705,44 @@ describe("TestPatchedPoB", function()
 			assert.are.same(lines(half), lines(newItem(half:BuildRaw())))
 		end)
 
+		it("can be undone, also after saving the build", function()
+			newBuild()
+			itemsTab = build.itemsTab
+			itemsTab:CreateDisplayItemFromRaw("Rarity: RARE\nX\nOnyx Amulet\nCrafted: true\nPrefix: {range:0.5}IncreasedLife5\nPrefix: None\nPrefix: None\nSuffix: {range:0.5}FireResist4\nSuffix: None\nSuffix: None\nCatalyst: Fertile\nCatalystQuality: 20\nImplicits: 1\n{range:0.5}+(10-16) to all Attributes")
+			itemsTab.displayItem:Craft()
+			itemsTab:SetDisplayItem(itemsTab.displayItem)
+			local sourceRaw = itemsTab.displayItem:BuildRaw()
+			local button = itemsTab.controls.displayItemReflect
+			assert.are.equals("Reflect...", button.label())
+			itemsTab:SetDisplayItem(reflect.ReflectItem(itemsTab.displayItem, 1.5, { true }))
+			local reflectedLines = lines(itemsTab.displayItem)
+			itemsTab:AddDisplayItem()
+
+			local xml = build:SaveDB("code")
+			assert.is_truthy(xml)
+			loadBuildFromXML(xml, "test")
+			itemsTab = build.itemsTab
+			local item = itemsTab.items[itemsTab.slots["Amulet"].selItemId]
+			assert.are.same(reflectedLines, lines(item))
+			assert.are.equals(1, #item.implicitModLines)
+			local id = item.id
+			itemsTab:SetDisplayItem(newItem(item:BuildRaw()))
+			itemsTab.displayItem.id = id
+
+			button = itemsTab.controls.displayItemReflect
+			assert.are.equals("Undo Reflect", button.label())
+			assert.is_truthy(button:IsEnabled())
+			button.tooltipFunc(new("Tooltip"):Tooltip())
+			button.onClick()
+			item = itemsTab.displayItem
+			assert.are.equals(sourceRaw, item:BuildRaw())
+			assert.are.equals(id, item.id)
+			assert.is_truthy(item.crafted)
+			assert.is_falsy(item.mirrored)
+			assert.are.equals("Reflect...", button.label())
+			assert.is_truthy(button:IsEnabled())
+		end)
+
 		it("leaves modifiers without values alone", function()
 			local item = newItem("Rarity: RARE\nX\nCoral Ring\nImplicits: 0\n+30 to maximum Life\nYou can apply an additional Curse")
 			assert.are.same({ 1 }, reflect.GetReflectableLines(item))
@@ -759,9 +797,7 @@ describe("TestPatchedPoB", function()
 			controls.save.onClick()
 			assert.are.equals(popupCount, #main.popups)
 			assert.are.same({ "-64 to maximum Life", "+32 to maximum Mana" }, lines(itemsTab.displayItem))
-			assert.is_truthy(button:IsShown())
-			assert.is_falsy(button:IsEnabled())
-			button.tooltipFunc(new("Tooltip"):Tooltip())
+			assert.are.equals("Undo Reflect", button.label())
 			itemsTab:AddDisplayItem()
 			runCallback("OnFrame")
 			local modDB = build.calcsTab.mainEnv.player.modDB
@@ -773,6 +809,13 @@ describe("TestPatchedPoB", function()
 				end
 			end
 			assert.are.same({ Life = -64, Mana = 32 }, fromRing)
+
+			-- there's nothing to go back to for mirrored items from the game
+			itemsTab:CreateDisplayItemFromRaw("Rarity: RARE\nX\nCoral Ring\nImplicits: 0\n+40 to maximum Life\nMirrored")
+			assert.is_truthy(button:IsShown())
+			assert.are.equals("Reflect...", button.label())
+			assert.is_falsy(button:IsEnabled())
+			button.tooltipFunc(new("Tooltip"):Tooltip())
 		end)
 
 		it("doesn't let negative added damage go below zero", function()

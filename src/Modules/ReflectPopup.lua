@@ -62,7 +62,8 @@ end
 ---@param negated table<number, boolean> indexes into explicitModLines of the modifiers that are negative
 ---@return Item
 function M.ReflectItem(sourceItem, multiplier, negated)
-	local item = new("Item"):Item(sourceItem:BuildRaw())
+	local sourceRaw = sourceItem:BuildRaw()
+	local item = new("Item"):Item(sourceRaw)
 	item.id = sourceItem.id
 	local canReflect = { }
 	for _, i in ipairs(M.GetReflectableLines(item)) do
@@ -80,8 +81,24 @@ function M.ReflectItem(sourceItem, multiplier, negated)
 	-- The affixes would otherwise replace the reflected lines
 	item.crafted = false
 	item.mirrored = true
+	item.reflectSource = sourceRaw
 	item:BuildAndParseRaw()
 	return item
+end
+
+-- Returns the item as it was before it was reflected, or nil if that isn't known
+---@param item Item
+---@return Item?
+function M.UndoReflect(item)
+	if not item.reflectSource then
+		return
+	end
+	local sourceItem = new("Item"):Item(item.reflectSource)
+	if not sourceItem.base then
+		return
+	end
+	sourceItem.id = item.id
+	return sourceItem
 end
 
 -- Opens the popup for reflecting the item

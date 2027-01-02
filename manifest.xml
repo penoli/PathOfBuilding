@@ -160,13 +160,13 @@
 	<File name="Classes/GemSelectControl.lua" part="program" sha1="d4f759b20fae8efe7c73140456a48c7135461782" />
 	<File name="Classes/GemTooltip.lua" part="program" sha1="aa0ce7d2eb619fc6b6e55aec9767320bee187343" />
 	<File name="Classes/ImportTab.lua" part="program" sha1="dfce9256337d581fe45d684faf50352b05ec622e" />
-	<File name="Classes/Item.lua" part="program" sha1="6ccc98e0e4174f8a88073d8d792a18ecfe0ff301" />
+	<File name="Classes/Item.lua" part="program" sha1="38be3749da506593aa68b6182fe576e0fd8f9e4c" />
 	<File name="Classes/ItemDBControl.lua" part="program" sha1="e28b3ec9c449a701ec80ac44117c2ac81bfdfc7a" />
 	<File name="Classes/ItemListControl.lua" part="program" sha1="b1f45c7b33044dc6dfe12f98a24eb1ee365f4b7e" />
 	<File name="Classes/ItemSetListControl.lua" part="program" sha1="1c4c0ea4fd5105a865ba1677618022cbb485a8c8" />
 	<File name="Classes/ItemSetService.lua" part="program" sha1="321e5891e249fc5e8456ce6882bf83b03f96c383" />
 	<File name="Classes/ItemSlotControl.lua" part="program" sha1="81c630eec68468a45663973480899f4a4f5cd877" />
-	<File name="Classes/ItemsTab.lua" part="program" sha1="3da46dd035b7bcb0738d315faf59c4aca26d715b" />
+	<File name="Classes/ItemsTab.lua" part="program" sha1="7e7fe2f5ceafa5fb0a489de1c1e0d5a054e40939" />
 	<File name="Classes/LabelControl.lua" part="program" sha1="7a8f38d225087ba6941537444b0ea0ec0ac150cd" />
 	<File name="Classes/ListControl.lua" part="program" sha1="5d1a15b84c9d2ac5ed33f3b8c954e8a2ec038987" />
 	<File name="Classes/MinionListControl.lua" part="program" sha1="d63a953e0d3fb0cbbf6a5a98d4a8c33cf153418d" />
@@ -1462,5 +1462,5 @@
 	<File name="TreeData/VioletOil.png" part="tree" sha1="1e9e4f0683a5156c27cb7ddafada8bed877e1c25" />
 	<File name="Data/EnchantmentRing.lua" part="program" sha1="3dec02c741e356a3a9cb3353f16e6e12b6348938" />
 	<File name="Data/SynthesisImplicits.lua" part="program" sha1="801c4dd732c204ec4046c3dd2909eac409647de9" />
-	<File name="Modules/ReflectPopup.lua" part="program" sha1="bfcfab3f4da5ae01324f46c98ac990735a9e9102" />
+	<File name="Modules/ReflectPopup.lua" part="program" sha1="7ee9bf9a813e742009866b84b476b41db8cb89e5" />
 </PoBVersion>

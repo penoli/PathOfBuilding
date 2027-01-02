@@ -591,6 +591,7 @@ function ItemClass:ParseRaw(raw, rarity, highQuality)
 	-- assume an item to be an advanced copy format if either has mod roll information, a modifier
 	-- line with a range, or advanced copy lines
 	self.advancedCopy = false
+	self.reflectSource = nil
 	-- Only in-game advanced copy text (with "{ ... }" modifier headers) is re-sorted into stat order.
 	-- Text written by PoB keeps its line order, which the ModRange entries of saved builds refer to.
 	local hasModifierHeaders = false
@@ -945,7 +946,13 @@ function ItemClass:ParseRaw(raw, rarity, highQuality)
 				elseif specName == "Intangibility" then
 					self.intangibility = specToNumber(specVal)
 				elseif specName == "Note" then
-					self.note = specVal
+					-- The item before it was reflected is saved in a note, as the official version ignores those
+					local reflectSource = specVal:match("^Reflected from ([%w%+/=]+)$")
+					if reflectSource then
+						self.reflectSource = common.base64.decode(reflectSource)
+					else
+						self.note = specVal
+					end
 				elseif specName == "Str" or specName == "Strength" or specName == "Dex" or specName == "Dexterity" or
 				       specName == "Int" or specName == "Intelligence" then
 					self.requirements[specName:sub(1,3):lower()] = specToNumber(specVal)
@@ -2097,6 +2104,9 @@ function ItemClass:BuildRaw()
 	end
 	if self.classRestriction then
 		t_insert(rawLines, "Requires Class " .. self.classRestriction)
+	end
+	if self.reflectSource then
+		t_insert(rawLines, "Note: Reflected from " .. common.base64.encode(self.reflectSource))
 	end
 	t_insert(rawLines, "Implicits: " .. (#self.enchantModLines + #self.implicitModLines + #self.scourgeModLines))
 	for _, modLine in ipairs(self.enchantModLines) do

@@ -610,17 +610,36 @@ holding Shift will put it in the second.]])
 			(self.displayItem.rarity == "NORMAL" or self.displayItem.rarity == "MAGIC" or self.displayItem.rarity == "RARE"))) and
 			not self.displayItem.implicitsCannotBeChanged
 	end
-	self.controls.displayItemReflect = new("ButtonControl"):ButtonControl({"TOPLEFT",self.controls.displayItemAddImplicit,"TOPRIGHT",true}, {8, 0, 100, 20}, "Reflect...", function()
-		reflectPopup.OpenPopup(self, self.displayItem)
+	self.controls.displayItemReflect = new("ButtonControl"):ButtonControl({"TOPLEFT",self.controls.displayItemAddImplicit,"TOPRIGHT",true}, {8, 0, 100, 20}, function()
+		return self.displayItem and self.displayItem.reflectSource and "Undo Reflect" or "Reflect..."
+	end, function()
+		if self.displayItem.reflectSource then
+			local sourceItem = reflectPopup.UndoReflect(self.displayItem)
+			if sourceItem then
+				self:SetDisplayItem(sourceItem)
+			end
+		else
+			reflectPopup.OpenPopup(self, self.displayItem)
+		end
 	end)
 	self.controls.displayItemReflect.shown = function()
 		return self.displayItem and reflectPopup.IsReflectableType(self.displayItem)
 	end
 	self.controls.displayItemReflect.enabled = function()
-		return self.displayItem and not reflectPopup.GetBlockReason(self.displayItem)
+		return self.displayItem and (self.displayItem.reflectSource or not reflectPopup.GetBlockReason(self.displayItem)) and true or false
 	end
 	self.controls.displayItemReflect.tooltipFunc = function(tooltip)
 		tooltip:Clear()
+		if self.displayItem.reflectSource then
+			tooltip:AddLine(16, "^7Go back to the item from before it was reflected, so it can be edited again")
+			tooltip:AddLine(16, "^7Changes made after reflecting it are lost")
+			local sourceItem = reflectPopup.UndoReflect(self.displayItem)
+			if sourceItem then
+				tooltip:AddSeparator(10)
+				self:AddItemTooltip(tooltip, sourceItem)
+			end
+			return
+		end
 		tooltip:AddLine(16, "^7Use a Reflecting Mist on this item")
 		local blockReason = reflectPopup.GetBlockReason(self.displayItem)
 		if blockReason then
