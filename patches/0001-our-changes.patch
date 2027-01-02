@@ -1,9 +1,9 @@
 diff --git a/spec/System/TestPatchedPoB_spec.lua b/spec/System/TestPatchedPoB_spec.lua
 new file mode 100644
-index 0000000..1c0d65b
+index 0000000..db41a18
 --- /dev/null
 +++ b/spec/System/TestPatchedPoB_spec.lua
-@@ -0,0 +1,796 @@
+@@ -0,0 +1,839 @@
 +-- Tests for the changes this patched version makes to Path of Building
 +describe("TestPatchedPoB", function()
 +	local itemsTab
@@ -711,6 +711,44 @@ index 0000000..1c0d65b
 +			assert.are.same(lines(half), lines(newItem(half:BuildRaw())))
 +		end)
 +
++		it("can be undone, also after saving the build", function()
++			newBuild()
++			itemsTab = build.itemsTab
++			itemsTab:CreateDisplayItemFromRaw("Rarity: RARE\nX\nOnyx Amulet\nCrafted: true\nPrefix: {range:0.5}IncreasedLife5\nPrefix: None\nPrefix: None\nSuffix: {range:0.5}FireResist4\nSuffix: None\nSuffix: None\nCatalyst: Fertile\nCatalystQuality: 20\nImplicits: 1\n{range:0.5}+(10-16) to all Attributes")
++			itemsTab.displayItem:Craft()
++			itemsTab:SetDisplayItem(itemsTab.displayItem)
++			local sourceRaw = itemsTab.displayItem:BuildRaw()
++			local button = itemsTab.controls.displayItemReflect
++			assert.are.equals("Reflect...", button.label())
++			itemsTab:SetDisplayItem(reflect.ReflectItem(itemsTab.displayItem, 1.5, { true }))
++			local reflectedLines = lines(itemsTab.displayItem)
++			itemsTab:AddDisplayItem()
++
++			local xml = build:SaveDB("code")
++			assert.is_truthy(xml)
++			loadBuildFromXML(xml, "test")
++			itemsTab = build.itemsTab
++			local item = itemsTab.items[itemsTab.slots["Amulet"].selItemId]
++			assert.are.same(reflectedLines, lines(item))
++			assert.are.equals(1, #item.implicitModLines)
++			local id = item.id
++			itemsTab:SetDisplayItem(newItem(item:BuildRaw()))
++			itemsTab.displayItem.id = id
++
++			button = itemsTab.controls.displayItemReflect
++			assert.are.equals("Undo Reflect", button.label())
++			assert.is_truthy(button:IsEnabled())
++			button.tooltipFunc(new("Tooltip"):Tooltip())
++			button.onClick()
++			item = itemsTab.displayItem
++			assert.are.equals(sourceRaw, item:BuildRaw())
++			assert.are.equals(id, item.id)
++			assert.is_truthy(item.crafted)
++			assert.is_falsy(item.mirrored)
++			assert.are.equals("Reflect...", button.label())
++			assert.is_truthy(button:IsEnabled())
++		end)
++
 +		it("leaves modifiers without values alone", function()
 +			local item = newItem("Rarity: RARE\nX\nCoral Ring\nImplicits: 0\n+30 to maximum Life\nYou can apply an additional Curse")
 +			assert.are.same({ 1 }, reflect.GetReflectableLines(item))
@@ -765,9 +803,7 @@ index 0000000..1c0d65b
 +			controls.save.onClick()
 +			assert.are.equals(popupCount, #main.popups)
 +			assert.are.same({ "-64 to maximum Life", "+32 to maximum Mana" }, lines(itemsTab.displayItem))
-+			assert.is_truthy(button:IsShown())
-+			assert.is_falsy(button:IsEnabled())
-+			button.tooltipFunc(new("Tooltip"):Tooltip())
++			assert.are.equals("Undo Reflect", button.label())
 +			itemsTab:AddDisplayItem()
 +			runCallback("OnFrame")
 +			local modDB = build.calcsTab.mainEnv.player.modDB
@@ -779,6 +815,13 @@ index 0000000..1c0d65b
 +				end
 +			end
 +			assert.are.same({ Life = -64, Mana = 32 }, fromRing)
++
++			-- there's nothing to go back to for mirrored items from the game
++			itemsTab:CreateDisplayItemFromRaw("Rarity: RARE\nX\nCoral Ring\nImplicits: 0\n+40 to maximum Life\nMirrored")
++			assert.is_truthy(button:IsShown())
++			assert.are.equals("Reflect...", button.label())
++			assert.is_falsy(button:IsEnabled())
++			button.tooltipFunc(new("Tooltip"):Tooltip())
 +		end)
 +
 +		it("doesn't let negative added damage go below zero", function()
@@ -834,7 +877,7 @@ index 314ab86..fe9bb9b 100644
  			   SetDrawColor(0.33, 1, 0.33, 0.25)
  			   DrawImage(nil, x, y, width, height)
 diff --git a/src/Classes/Item.lua b/src/Classes/Item.lua
-index 01c44c0..0343226 100644
+index 01c44c0..ec0b147 100644
 --- a/src/Classes/Item.lua
 +++ b/src/Classes/Item.lua
 @@ -67,6 +67,92 @@ local function normaliseModLine(line)
@@ -930,7 +973,30 @@ index 01c44c0..0343226 100644
  local uniqueModStatOrder
  
  local function sortCraftedModLines(modLines)
-@@ -1043,6 +1129,8 @@ function ItemClass:ParseRaw(raw, rarity, highQuality)
+@@ -505,6 +591,7 @@ function ItemClass:ParseRaw(raw, rarity, highQuality)
+ 	-- assume an item to be an advanced copy format if either has mod roll information, a modifier
+ 	-- line with a range, or advanced copy lines
+ 	self.advancedCopy = false
++	self.reflectSource = nil
+ 	-- Only in-game advanced copy text (with "{ ... }" modifier headers) is re-sorted into stat order.
+ 	-- Text written by PoB keeps its line order, which the ModRange entries of saved builds refer to.
+ 	local hasModifierHeaders = false
+@@ -859,7 +946,13 @@ function ItemClass:ParseRaw(raw, rarity, highQuality)
+ 				elseif specName == "Intangibility" then
+ 					self.intangibility = specToNumber(specVal)
+ 				elseif specName == "Note" then
+-					self.note = specVal
++					-- The item before it was reflected is saved in a note, as the official version ignores those
++					local reflectSource = specVal:match("^Reflected from ([%w%+/=]+)$")
++					if reflectSource then
++						self.reflectSource = common.base64.decode(reflectSource)
++					else
++						self.note = specVal
++					end
+ 				elseif specName == "Str" or specName == "Strength" or specName == "Dex" or specName == "Dexterity" or
+ 				       specName == "Int" or specName == "Intelligence" then
+ 					self.requirements[specName:sub(1,3):lower()] = specToNumber(specVal)
+@@ -1043,6 +1136,8 @@ function ItemClass:ParseRaw(raw, rarity, highQuality)
  						self.affixes = (self.base.subType and data.itemMods[self.base.type..self.base.subType])
  								or data.itemMods[self.base.type]
  								or data.itemMods.Item
@@ -939,7 +1005,7 @@ index 01c44c0..0343226 100644
  						if self.title then
  							self.rareLikeUnique = data.rareLikeUniques[self.title:lower()]
  							if self.rareLikeUnique then
-@@ -1426,39 +1514,11 @@ function ItemClass:ParseRaw(raw, rarity, highQuality)
+@@ -1426,39 +1521,11 @@ function ItemClass:ParseRaw(raw, rarity, highQuality)
  						if mod.variantList and (self:GetModLineVariantCount(mod) == 0) then
  							goto modMagnitudeContinue
  						end
@@ -959,10 +1025,7 @@ index 01c44c0..0343226 100644
 -						local tagLookup = {}
 -						for _, curTag in ipairs(mod.modTags) do
 -							tagLookup[curTag] = true;
-+						local modTags = mod.modTags
-+						if not modLineHasTags(mod) and not modLineIsBaked(self, mod) then
-+							modTags = findModTags(mod.line)
- 						end
+-						end
 -						-- these aren't actual mod tags but do appear in mod magnitude mods
 -						for _, lineFlag in ipairs({ "unveiled", "prefix", "suffix" }) do
 -							if mod[lineFlag] then
@@ -977,13 +1040,26 @@ index 01c44c0..0343226 100644
 -						end
 -						if modMagnitudeMod.anyTags and not (tagLookup[modMagnitudeMod.anyTags[1]] or tagLookup[modMagnitudeMod.anyTags[2]]) then
 -							match = false
--						end
++						local modTags = mod.modTags
++						if not modLineHasTags(mod) and not modLineIsBaked(self, mod) then
++							modTags = findModTags(mod.line)
+ 						end
 -						if match and not mod.unscalable and not grantsSkill then
 +						if modMagnitudeApplies(modMagnitudeMod, mod, modTags) then
  							if modMagnitudeMod.multiplier then
  								mod.valueScalar = (mod.valueScalar or 1) * modMagnitudeMod.multiplier
  							else
-@@ -2066,6 +2126,9 @@ function ItemClass:BuildRaw()
+@@ -2038,6 +2105,9 @@ function ItemClass:BuildRaw()
+ 	if self.classRestriction then
+ 		t_insert(rawLines, "Requires Class " .. self.classRestriction)
+ 	end
++	if self.reflectSource then
++		t_insert(rawLines, "Note: Reflected from " .. common.base64.encode(self.reflectSource))
++	end
+ 	t_insert(rawLines, "Implicits: " .. (#self.enchantModLines + #self.implicitModLines + #self.scourgeModLines))
+ 	for _, modLine in ipairs(self.enchantModLines) do
+ 		writeModLine(modLine)
+@@ -2066,6 +2136,9 @@ function ItemClass:BuildRaw()
  	if self.fractured then
  		t_insert(rawLines, "Fractured Item")
  	end
@@ -993,7 +1069,7 @@ index 01c44c0..0343226 100644
  	if self.corrupted or self.scourge then
  		t_insert(rawLines, "Corrupted")
  	end
-@@ -2080,6 +2143,162 @@ function ItemClass:BuildAndParseRaw()
+@@ -2080,6 +2153,162 @@ function ItemClass:BuildAndParseRaw()
  	self:ParseRaw(raw)
  end
  
@@ -1183,7 +1259,7 @@ index aff11b7..d79f9a1 100644
  end
  
 diff --git a/src/Classes/ItemsTab.lua b/src/Classes/ItemsTab.lua
-index 4c40b33..3c91f5f 100644
+index 4c40b33..afcb111 100644
 --- a/src/Classes/ItemsTab.lua
 +++ b/src/Classes/ItemsTab.lua
 @@ -17,6 +17,7 @@ local m_modf = math.modf
@@ -1194,21 +1270,40 @@ index 4c40b33..3c91f5f 100644
  local gemTooltip = require("Classes.GemTooltip")
  
  local itemTypeIcons = { }
-@@ -609,6 +610,23 @@ holding Shift will put it in the second.]])
+@@ -609,6 +610,42 @@ holding Shift will put it in the second.]])
  			(self.displayItem.rarity == "NORMAL" or self.displayItem.rarity == "MAGIC" or self.displayItem.rarity == "RARE"))) and
  			not self.displayItem.implicitsCannotBeChanged
  	end
-+	self.controls.displayItemReflect = new("ButtonControl"):ButtonControl({"TOPLEFT",self.controls.displayItemAddImplicit,"TOPRIGHT",true}, {8, 0, 100, 20}, "Reflect...", function()
-+		reflectPopup.OpenPopup(self, self.displayItem)
++	self.controls.displayItemReflect = new("ButtonControl"):ButtonControl({"TOPLEFT",self.controls.displayItemAddImplicit,"TOPRIGHT",true}, {8, 0, 100, 20}, function()
++		return self.displayItem and self.displayItem.reflectSource and "Undo Reflect" or "Reflect..."
++	end, function()
++		if self.displayItem.reflectSource then
++			local sourceItem = reflectPopup.UndoReflect(self.displayItem)
++			if sourceItem then
++				self:SetDisplayItem(sourceItem)
++			end
++		else
++			reflectPopup.OpenPopup(self, self.displayItem)
++		end
 +	end)
 +	self.controls.displayItemReflect.shown = function()
 +		return self.displayItem and reflectPopup.IsReflectableType(self.displayItem)
 +	end
 +	self.controls.displayItemReflect.enabled = function()
-+		return self.displayItem and not reflectPopup.GetBlockReason(self.displayItem)
++		return self.displayItem and (self.displayItem.reflectSource or not reflectPopup.GetBlockReason(self.displayItem)) and true or false
 +	end
 +	self.controls.displayItemReflect.tooltipFunc = function(tooltip)
 +		tooltip:Clear()
++		if self.displayItem.reflectSource then
++			tooltip:AddLine(16, "^7Go back to the item from before it was reflected, so it can be edited again")
++			tooltip:AddLine(16, "^7Changes made after reflecting it are lost")
++			local sourceItem = reflectPopup.UndoReflect(self.displayItem)
++			if sourceItem then
++				tooltip:AddSeparator(10)
++				self:AddItemTooltip(tooltip, sourceItem)
++			end
++			return
++		end
 +		tooltip:AddLine(16, "^7Use a Reflecting Mist on this item")
 +		local blockReason = reflectPopup.GetBlockReason(self.displayItem)
 +		if blockReason then
@@ -1218,7 +1313,7 @@ index 4c40b33..3c91f5f 100644
  
  	-- Section: Influence dropdowns
  	local influenceDisplayList = { "Influence" }
-@@ -694,6 +712,7 @@ holding Shift will put it in the second.]])
+@@ -694,6 +731,7 @@ holding Shift will put it in the second.]])
  		{"Catalyst","Abrasive (Attack)","Accelerating (Speed)","Dextral (Suffix)","Fertile (Life & Mana)","Imbued (Caster)","Intrinsic (Attribute)","Noxious (Physical & Chaos Damage)",
  		 "Prismatic (Resistance)","Sinistral (Prefix)","Tempering (Defense)","Turbulent (Elemental)","Unstable (Critical)"},
  		function(index, value)
@@ -1226,7 +1321,7 @@ index 4c40b33..3c91f5f 100644
  			self.displayItem.catalyst = index - 1
  			if index > 1 then
  				if not self.displayItem.catalystQuality then
-@@ -704,33 +723,28 @@ holding Shift will put it in the second.]])
+@@ -704,33 +742,28 @@ holding Shift will put it in the second.]])
  				self.displayItem.catalystQuality = nil
  				self.controls.displayItemCatalystQualityEdit:SetText(0)
  			end
@@ -1269,7 +1364,7 @@ index 4c40b33..3c91f5f 100644
  	end
  
  	-- Section: Cluster Jewel
-@@ -1023,7 +1037,8 @@ holding Shift will put it in the second.]])
+@@ -1023,7 +1056,8 @@ holding Shift will put it in the second.]])
  	-- Section: Custom modifiers
  	-- if either Custom or Crucible mod buttons are shown, create the control for the list of mods
  	self.controls.displayItemSectionCustom = new("Control"):Control({"TOPLEFT",self.controls.displayItemSectionAffix,"BOTTOMLEFT",true}, {0, 0, 0, function()
@@ -1279,7 +1374,7 @@ index 4c40b33..3c91f5f 100644
  	end})
  	self.controls.displayItemSectionCustom.shown = function()
  		return self.displayItem ~= nil
-@@ -2040,6 +2055,7 @@ function ItemsTabClass:CopyAnointsAndEldritchImplicits(newItem, copyEldritchImpl
+@@ -2040,6 +2074,7 @@ function ItemsTabClass:CopyAnointsAndEldritchImplicits(newItem, copyEldritchImpl
  		local currentItem = self.activeItemSet[newItemType].selItemId and self.items[self.activeItemSet[newItemType].selItemId]
  		-- if you don't have an equipped item that matches the type of the newItem, no need to do anything
  		if currentItem then
@@ -1287,7 +1382,7 @@ index 4c40b33..3c91f5f 100644
  			-- if the new item is anointable and does not have an anoint and your current respective item does, apply that anoint to the new item
  			if isAnointable(newItem) and (#newItem.enchantModLines == 0 or overwrite) and self.activeItemSet[newItemType].selItemId > 0 then
  				local currentAnoint = currentItem.enchantModLines
-@@ -2070,7 +2086,7 @@ function ItemsTabClass:CopyAnointsAndEldritchImplicits(newItem, copyEldritchImpl
+@@ -2070,7 +2105,7 @@ function ItemsTabClass:CopyAnointsAndEldritchImplicits(newItem, copyEldritchImpl
  				newItem.enchantModLines = currentItem.enchantModLines
  			end
  
@@ -1296,7 +1391,7 @@ index 4c40b33..3c91f5f 100644
  		end
  	end
  end
-@@ -2422,7 +2438,8 @@ function ItemsTabClass:UpdateAffixControl(control, item, affixType, outputTable,
+@@ -2422,7 +2457,8 @@ function ItemsTabClass:UpdateAffixControl(control, item, affixType, outputTable,
  		if not lastSeries or not tableDeepEquals(lastSeries.statOrder, mod.statOrder) then
  			local modString = table.concat(mod, "/")
  			lastSeries = {
@@ -1306,7 +1401,7 @@ index 4c40b33..3c91f5f 100644
  				modList = {},
  				haveRange = modString:match("%(%-?[%d%.]+%-%-?[%d%.]+%)"),
  				statOrder = mod.statOrder,
-@@ -2565,6 +2582,45 @@ end
+@@ -2565,6 +2601,45 @@ end
  function ItemsTabClass:UpdateCustomControls()
  	local item = self.displayItem
  	local i = 1
@@ -1352,7 +1447,7 @@ index 4c40b33..3c91f5f 100644
  	local modLines = copyTable(item.explicitModLines)
  	if item.crucibleModLines and #item.crucibleModLines > 0 then
  		for _, line in ipairs(item.crucibleModLines) do
-@@ -2574,33 +2630,16 @@ function ItemsTabClass:UpdateCustomControls()
+@@ -2574,33 +2649,16 @@ function ItemsTabClass:UpdateCustomControls()
  	if item.rareLikeUnique or item.rarity == "MAGIC" or item.rarity == "RARE" or (item.crucibleModLines and #item.crucibleModLines > 0) then
  		for index, modLine in ipairs(modLines) do
  			if modLine.custom or modLine.crafted or modLine.crucible then
@@ -1394,7 +1489,7 @@ index 4c40b33..3c91f5f 100644
  			end
  		end
  	end
-@@ -2651,7 +2690,7 @@ function ItemsTabClass:AddModComparisonTooltip(tooltip, mod, replaceImplicits)
+@@ -2651,7 +2709,7 @@ function ItemsTabClass:AddModComparisonTooltip(tooltip, mod, replaceImplicits)
  		t_insert(targetLines, modLine)
  	end
  
@@ -1403,7 +1498,7 @@ index 4c40b33..3c91f5f 100644
  
  	local calcFunc = self.build.calcsTab:GetMiscCalculator()
  	local outputBase = calcFunc({ repSlotName = slotName, repItem = self.displayItem })
-@@ -2688,11 +2727,19 @@ function ItemsTabClass:GetComparisonSlotNameForItem(item, activeOnly)
+@@ -2688,11 +2746,19 @@ function ItemsTabClass:GetComparisonSlotNameForItem(item, activeOnly)
  		return equippedSlot.slotName
  	end
  	if item.type == "Jewel" then
@@ -1425,7 +1520,7 @@ index 4c40b33..3c91f5f 100644
  	end
  	local slotName = item:GetPrimarySlot()
  	if activeOnly and self.activeItemSet.useSecondWeaponSet and (slotName == "Weapon 1" or slotName == "Weapon 2") then
-@@ -2975,7 +3022,8 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
+@@ -2975,7 +3041,8 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
  		wipeTable(enchantmentList)
  		local list = haveSkills and enchantments[skillList[controls.skill and controls.skill.selIndex or 1]] or enchantments
  		for _, enchantment in ipairs(list[enchantmentSourceList[controls.enchantmentSource and controls.enchantmentSource.selIndex or 1].name]) do
@@ -1435,7 +1530,7 @@ index 4c40b33..3c91f5f 100644
  		end
  		setDefaultSortOrder()
  	end
-@@ -3011,7 +3059,7 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
+@@ -3011,7 +3078,7 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
  				t_insert(item.enchantModLines, self.enchantSlot, { crafted = true, line = line })
  			end
  		end
@@ -1444,7 +1539,7 @@ index 4c40b33..3c91f5f 100644
  		return item
  	end
  	local function getSortValue(entry, stat, calcFunc, slotName, useFullDPS)
-@@ -3034,7 +3082,7 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
+@@ -3034,7 +3101,7 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
  			end
  			t_insert(item.enchantModLines, self.enchantSlot, { crafted = true, line = line })
  		end
@@ -1453,7 +1548,7 @@ index 4c40b33..3c91f5f 100644
  		local output = calcFunc({ repSlotName = slotName, repItem = item }, useFullDPS)
  		local value = data.powerStatList.GetFromOutput(output, sortStats[stat])
  		entry.sortValues[stat] = value
-@@ -3116,7 +3164,20 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
+@@ -3116,7 +3183,20 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
  	controls.enchantment = new("DropDownControl"):DropDownControl({"TOPLEFT",nil,"TOPLEFT"}, {100, 70, 495, 18}, enchantmentList)
  	controls.enchantment.tooltipFunc = function(tooltip, mode, index)
  		tooltip:Clear()
@@ -1475,7 +1570,7 @@ index 4c40b33..3c91f5f 100644
  	end
  	controls.save = new("ButtonControl"):ButtonControl(nil, {-88, 100, 80, 20}, "Enchant", function()
  		self:SetDisplayItem(enchantItem())
-@@ -3312,7 +3373,21 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3312,7 +3392,21 @@ function ItemsTabClass:CorruptDisplayItem()
  		-- Glimpse of Chaos can transform into another helmet while retaining its special implicits.
  		table.insert(sourceList, isGlimpse and 1 or #sourceList + 1, "Glimpse of Chaos")
  	end
@@ -1497,7 +1592,7 @@ index 4c40b33..3c91f5f 100644
  	-- the amount of controls created
  	local maxImplicitNum = 5
  	local function buildImplicitList(modType)
-@@ -3328,7 +3403,7 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3328,7 +3422,7 @@ function ItemsTabClass:CorruptDisplayItem()
  				end
  			end
  		else
@@ -1506,7 +1601,7 @@ index 4c40b33..3c91f5f 100644
  				if mod.type == modType and self.displayItem:GetModSpawnWeight(mod) > 0 then
  					t_insert(implicitList[modType], { mod = mod })
  				end
-@@ -3380,7 +3455,7 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3380,7 +3474,7 @@ function ItemsTabClass:CorruptDisplayItem()
  			for _, entry in ipairs(implicitList[modType]) do
  				local mod = entry.mod
  				if not selectedGroups[mod.group] or selectedGroups[mod.group].idx == i then
@@ -1515,7 +1610,7 @@ index 4c40b33..3c91f5f 100644
  				end
  			end
  		end
-@@ -3403,7 +3478,9 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3403,7 +3497,9 @@ function ItemsTabClass:CorruptDisplayItem()
  		wipeTable(targetLines)
  		for _, modLine in ipairs(mod) do
  			modLine = (currentModType == "ScourgeUpside" and "{scourge}" or "") .. modLine
@@ -1526,7 +1621,7 @@ index 4c40b33..3c91f5f 100644
  				t_insert(targetLines, { line = "{tags:" .. table.concat(mod.modTags, ",") .. "}" .. modLine })
  			else
  				t_insert(targetLines, { line = modLine })
-@@ -3486,7 +3563,9 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3486,7 +3582,9 @@ function ItemsTabClass:CorruptDisplayItem()
  					local mod = control.list[control.selIndex].mod
  					for _, modLine in ipairs(mod) do
  						modLine = (currentModType == "ScourgeUpside" and "{scourge}" or "") .. modLine
@@ -1537,7 +1632,7 @@ index 4c40b33..3c91f5f 100644
  							t_insert(newImplicit, { line = "{tags:" .. table.concat(mod.modTags, ",") .. "}" .. modLine })
  						else
  							t_insert(newImplicit, { line = modLine })
-@@ -3560,7 +3639,7 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3560,7 +3658,7 @@ function ItemsTabClass:CorruptDisplayItem()
  	end
  	controls.implicits = new("ButtonControl"):ButtonControl({ "TOPLEFT", nil, "TOPLEFT" }, { 5, 5, 80, 20 }, "Implicits",
  		function()
@@ -1546,7 +1641,7 @@ index 4c40b33..3c91f5f 100644
  			local canChangeImplicits = currentModType ~= "Corrupted" or not self.displayItem.implicitsCannotBeChanged
  			setImplicitControlsShown(implicitNum, canChangeImplicits)
  			for _, i in ipairs(shownExplicits) do
-@@ -3615,8 +3694,8 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3615,8 +3713,8 @@ function ItemsTabClass:CorruptDisplayItem()
  			else
  				buildImplicitList(value)
  				currentModType = value
@@ -1557,7 +1652,7 @@ index 4c40b33..3c91f5f 100644
  			end
  			if controls.sort then
  				applySort(controls.sort.list[controls.sort.selIndex].stat)
-@@ -3644,6 +3723,9 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3644,6 +3742,9 @@ function ItemsTabClass:CorruptDisplayItem()
  				for _, line in ipairs(value.mod) do
  					tooltip:AddLine(16, "^7" .. line)
  				end
@@ -1567,7 +1662,7 @@ index 4c40b33..3c91f5f 100644
  				self:AddModComparisonTooltip(tooltip, value.mod, true)
  			end
  		end
-@@ -3798,7 +3880,7 @@ function ItemsTabClass:AddCustomModifierToDisplayItem()
+@@ -3798,7 +3899,7 @@ function ItemsTabClass:AddCustomModifierToDisplayItem()
  			for i, craft in ipairs(self.build.data.masterMods) do
  				if craft.types[self.displayItem.type] and not excludeGroups[craft.group] then
  					t_insert(modList, {
@@ -1576,7 +1671,7 @@ index 4c40b33..3c91f5f 100644
  						mod = craft,
  						type = "crafted",
  						affixType = craft.type,
-@@ -3819,7 +3901,7 @@ function ItemsTabClass:AddCustomModifierToDisplayItem()
+@@ -3819,7 +3920,7 @@ function ItemsTabClass:AddCustomModifierToDisplayItem()
  				local mod = self.displayItem.affixes[modId]
  				if mod then
  					t_insert(modList, {
@@ -1585,7 +1680,7 @@ index 4c40b33..3c91f5f 100644
  						mod = mod,
  						type = "custom",
  						essence = essence,
-@@ -4090,7 +4172,8 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+@@ -4090,7 +4191,8 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
  			end)
  		end
  	end
@@ -1595,7 +1690,7 @@ index 4c40b33..3c91f5f 100644
  		local item = new("Item"):Item(self.displayItem:BuildRaw())
  		item.id = self.displayItem.id
  		item.crucibleModLines = { }
-@@ -4101,6 +4184,9 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+@@ -4101,6 +4203,9 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
  			modList[4][controls.modSelectNode4.selIndex],
  			modList[5][controls.modSelectNode5.selIndex],
  		}
@@ -1605,7 +1700,7 @@ index 4c40b33..3c91f5f 100644
  		for _, nodeMod in ipairs(listMod) do
  			if nodeMod ~= "None" then
  				for index, line in ipairs(nodeMod.mod) do
-@@ -4108,7 +4194,7 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+@@ -4108,7 +4213,7 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
  				end
  			end
  		end
@@ -1614,7 +1709,7 @@ index 4c40b33..3c91f5f 100644
  		return item
  	end
  	-- set up name map to know what modLines the item has as we build the mods out
-@@ -4116,6 +4202,71 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+@@ -4116,6 +4221,71 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
  		itemModMap[mod.line] = true
  	end
  	buildCrucibleMods()
@@ -1686,7 +1781,7 @@ index 4c40b33..3c91f5f 100644
  	local y = 45
  	for i = 1,5 do
  		controls["modSelectNode"..i.."Label"] = new("LabelControl"):LabelControl({"TOPRIGHT",nil,"TOPLEFT"}, {95, y, 0, 16}, "^7Node "..i..":")
-@@ -4126,11 +4277,55 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+@@ -4126,11 +4296,55 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
  				for _, line in ipairs(value.mod) do
  					tooltip:AddLine(16, "^7"..checkLineForAllocates(line, self.build.spec.nodes))
  				end
@@ -1743,7 +1838,7 @@ index 4c40b33..3c91f5f 100644
  	-- populate dropdowns with item mods
  	for nodeId, defaultOrder in pairs(nodeSelections) do
  		for index, mod in pairs(modList[nodeId]) do
-@@ -4410,11 +4605,12 @@ function ItemsTabClass:AddItemTooltip(tooltip, item, slot, dbMode, maxWidth)
+@@ -4410,11 +4624,12 @@ function ItemsTabClass:AddItemTooltip(tooltip, item, slot, dbMode, maxWidth)
  	end
  	self:SetTooltipHeaderInfluence(tooltip, item)
  	-- Item name
@@ -4176,10 +4271,10 @@ index a7f29d2..336325a 100644
  				local form = line:gsub("[%+%-]?%d+%.?%d*", "{num}")
 diff --git a/src/Modules/ReflectPopup.lua b/src/Modules/ReflectPopup.lua
 new file mode 100644
-index 0000000..ac63fb4
+index 0000000..3dce21c
 --- /dev/null
 +++ b/src/Modules/ReflectPopup.lua
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,176 @@
 +-- Path of Building
 +--
 +-- Module: Reflect Popup
@@ -4244,7 +4339,8 @@ index 0000000..ac63fb4
 +---@param negated table<number, boolean> indexes into explicitModLines of the modifiers that are negative
 +---@return Item
 +function M.ReflectItem(sourceItem, multiplier, negated)
-+	local item = new("Item"):Item(sourceItem:BuildRaw())
++	local sourceRaw = sourceItem:BuildRaw()
++	local item = new("Item"):Item(sourceRaw)
 +	item.id = sourceItem.id
 +	local canReflect = { }
 +	for _, i in ipairs(M.GetReflectableLines(item)) do
@@ -4262,8 +4358,24 @@ index 0000000..ac63fb4
 +	-- The affixes would otherwise replace the reflected lines
 +	item.crafted = false
 +	item.mirrored = true
++	item.reflectSource = sourceRaw
 +	item:BuildAndParseRaw()
 +	return item
++end
++
++-- Returns the item as it was before it was reflected, or nil if that isn't known
++---@param item Item
++---@return Item?
++function M.UndoReflect(item)
++	if not item.reflectSource then
++		return
++	end
++	local sourceItem = new("Item"):Item(item.reflectSource)
++	if not sourceItem.base then
++		return
++	end
++	sourceItem.id = item.id
++	return sourceItem
 +end
 +
 +-- Opens the popup for reflecting the item
