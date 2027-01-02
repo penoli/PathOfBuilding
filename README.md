@@ -14,7 +14,7 @@ An unofficial fork of [Path of Building Community](https://github.com/PathOfBuil
 - Rings have a "Change Enchantment..." button with the Blight tower enchantments, and the oils that give them
 - The Skills tab shows which skills an imbued support supports, or why it isn't used
 - "Optimise Sockets" and the quality of matching socket colours no longer count skills granted by the item as socketed gems
-- "Reflect..." for rare rings and amulets: use a Reflecting Mist, choose the multiplier and which modifiers are negative. Negative added damage, penetration and regeneration are calculated too
+- "Reflect..." for rare rings and amulets: use a Reflecting Mist, choose the multiplier (or a legacy one from before 3.29) and which modifiers are negative. Negative added damage, penetration and regeneration are calculated too
 - "Infamous" modifiers, which only come from the gear of Mercenaries, are labelled "(Mercenary)" when crafting items
 - "Patched Version" is shown in green at the bottom left, where the official version shows "PoB Community Fork"
 
