@@ -629,4 +629,156 @@ describe("TestPatchedPoB", function()
 			end
 		end
 	end)
+
+	describe("Reflecting Mist", function()
+		local reflect = require("Modules.ReflectPopup")
+
+		local function newItem(raw)
+			return new("Item"):Item(raw)
+		end
+		local function lines(item)
+			local list = { }
+			for _, modLine in ipairs(item.explicitModLines) do
+				table.insert(list, modLine.line)
+				assert.is_nil(modLine.extra, modLine.line)
+			end
+			return list
+		end
+
+		local ring = "Rarity: RARE\nX\nTwo-Stone Ring (Fire/Cold)\nImplicits: 1\n{range:0.5}+(12-16)% to Fire and Cold Resistances\n"
+			.. "+45 to maximum Life\nAdds 3 to 10 Cold Damage to Attacks\n10% increased Cast Speed\n-7 to Total Mana Cost of Skills\nGain 3 Life per Enemy Hit with Attacks\nRegenerate 10 Life per second\nDamage Penetrates 6% Fire Resistance"
+
+		it("scales the modifiers, and negates the chosen ones", function()
+			local half = reflect.ReflectItem(newItem(ring), 1.4, { })
+			assert.are.same({ "+63 to maximum Life", "Adds 4 to 14 Cold Damage to Attacks", "14% increased Cast Speed", "-9 to Total Mana Cost of Skills", "Gain 4 Life per Enemy Hit with Attacks", "Regenerate 14 Life per second", "Damage Penetrates 8% Fire Resistance" }, lines(half))
+			assert.is_true(half.mirrored)
+			assert.are.equals("+14% to Fire and Cold Resistances", (itemLib.formatModLine(half.implicitModLines[1]):gsub("%^%x+", ""):gsub("%^x%x%x%x%x%x%x", "")))
+
+			local other = reflect.ReflectItem(newItem(ring), 1.4, { true, true, true, true, true, true, true })
+			assert.are.same({ "-63 to maximum Life", "Adds -4 to -14 Cold Damage to Attacks", "14% reduced Cast Speed", "+9 to Total Mana Cost of Skills", "Lose 4 Life per Enemy Hit with Attacks", "Regenerate -14 Life per second", "Your Hits treat Fire Resistance as 8% higher than actual value" }, lines(other))
+			-- both halves have the same modifiers with opposite values
+			for i, modLine in ipairs(half.explicitModLines) do
+				assert.are.equals(#modLine.modList, #other.explicitModLines[i].modList)
+				for j, mod in ipairs(modLine.modList) do
+					local otherMod = other.explicitModLines[i].modList[j]
+					assert.are.equals(mod.name, otherMod.name)
+					assert.are.equals(mod.type, otherMod.type)
+					assert.are.equals(mod.flags, otherMod.flags)
+					-- the wording for negative penetration says that it's only for hits
+					assert.are.equals(mod.name == "FirePenetration" and KeywordFlag.Hit or mod.keywordFlags, otherMod.keywordFlags)
+					assert.are.equals(-mod.value, otherMod.value)
+				end
+			end
+			-- and are kept when the build is saved
+			assert.are.same(lines(other), lines(newItem(other:BuildRaw())))
+		end)
+
+		it("reads negative modifiers", function()
+			for line, expected in pairs({
+				["Adds -10 to -20 Fire Damage"] = { FireMin = -10, FireMax = -20 },
+				["While a Unique Enemy is in your Presence, Damage Penetrates -12% Lightning Resistance"] = { LightningPenetration = -12 },
+				["Damage Penetrates -6% Elemental Resistances"] = { ElementalPenetration = -6 },
+				["Your Hits treat Chaos Resistance as 10% higher than actual value"] = { ChaosPenetration = -10 },
+				["Regenerate -3.6 Mana per second"] = { ManaRegen = -3.6 },
+				["Lose 12 Life for each Ignited Enemy hit with Attacks"] = { LifeOnHit = -12 },
+			}) do
+				local modList, extra = modLib.parseMod(line)
+				local values = { }
+				for _, mod in ipairs(modList or { }) do
+					values[mod.name] = mod.value
+				end
+				assert.is_nil(extra, line)
+				assert.are.same(expected, values)
+			end
+		end)
+
+		it("keeps the values of items made from affixes, with a catalyst", function()
+			local item = newItem("Rarity: RARE\nX\nOnyx Amulet\nCrafted: true\nPrefix: {range:0.5}IncreasedLife5\nPrefix: None\nPrefix: None\nSuffix: {range:0.5}FireResist4\nSuffix: None\nSuffix: None\nCatalyst: Fertile\nCatalystQuality: 20\nImplicits: 1\n{range:0.5}+(10-16) to all Attributes")
+			item:Craft()
+			local life, fire = unpack(item.explicitModLines)
+			local lifeValue, fireValue = tonumber(life.line:match("%d+")), tonumber(fire.line:match("%d+"))
+			assert.are.equals(1.2, life.valueScalar)
+			local half = reflect.ReflectItem(item, 1.5, { [2] = true })
+			assert.is_falsy(half.crafted)
+			assert.are.same({ "+" .. math.floor(lifeValue * 1.8 + 1e-6) .. " to maximum Life", "-" .. math.floor(fireValue * 1.5) .. "% to Fire Resistance" }, lines(half))
+			assert.are.equals(math.floor(lifeValue * 1.8 + 1e-6), half.explicitModLines[1].modList[1].value)
+			assert.are.same(lines(half), lines(newItem(half:BuildRaw())))
+		end)
+
+		it("leaves modifiers without values alone", function()
+			local item = newItem("Rarity: RARE\nX\nCoral Ring\nImplicits: 0\n+30 to maximum Life\nYou can apply an additional Curse")
+			assert.are.same({ 1 }, reflect.GetReflectableLines(item))
+			assert.are.equals("You can apply an additional Curse", reflect.ReflectItem(item, 1.5, { true, true }).explicitModLines[2].line)
+		end)
+
+		it("is only possible for some items", function()
+			local function reason(extra)
+				return reflect.GetBlockReason(newItem("Rarity: RARE\nX\nCoral Ring\n" .. extra))
+			end
+			assert.is_nil(reason("Implicits: 0\n+30 to maximum Life"))
+			assert.is_nil(reason("Implicits: 0\n{fractured}+30 to maximum Life\nFractured Item"))
+			assert.is_truthy(reason("Implicits: 0\n+30 to maximum Life\nMirrored"):find("Mirrored", 1, true))
+			assert.is_truthy(reason("Implicits: 0\n+30 to maximum Life\nCorrupted"):find("Corrupted", 1, true))
+			assert.is_truthy(reason("Implicits: 0\n+30 to maximum Life\nSynthesised Item"):find("Synthesised", 1, true))
+			assert.is_truthy(reason("Shaper Item\nImplicits: 0\n+30 to maximum Life"):find("Influenced", 1, true))
+			assert.is_truthy(reason("Implicits: 0"):find("no modifiers", 1, true))
+			assert.is_false(reflect.IsReflectableType(newItem("Rarity: MAGIC\nCoral Ring")))
+			assert.is_false(reflect.IsReflectableType(newItem("Rarity: RARE\nX\nLeather Belt")))
+		end)
+
+		it("works from the popup", function()
+			newBuild()
+			itemsTab = build.itemsTab
+			itemsTab:CreateDisplayItemFromRaw("Rarity: RARE\nX\nCoral Ring\nImplicits: 0\n+40 to maximum Life\n+20 to maximum Mana")
+			local button = itemsTab.controls.displayItemReflect
+			assert.is_truthy(button:IsShown())
+			assert.is_truthy(button:IsEnabled())
+			local popupCount = #main.popups
+			button.onClick()
+			local controls = main.popups[1].controls
+			controls.multiplier.changeFunc(1)
+			controls.negative2.changeFunc(true)
+			assert.is_truthy(controls.line1.label():find("+64 to maximum Life", 1, true))
+			assert.is_truthy(controls.line2.label():find("-32 to maximum Mana", 1, true))
+			controls.swap.onClick()
+			assert.is_true(controls.negative1.state)
+			assert.is_false(controls.negative2.state)
+			controls.save.tooltipFunc(new("Tooltip"):Tooltip())
+			controls.save.onClick()
+			assert.are.equals(popupCount, #main.popups)
+			assert.are.same({ "-64 to maximum Life", "+32 to maximum Mana" }, lines(itemsTab.displayItem))
+			assert.is_truthy(button:IsShown())
+			assert.is_falsy(button:IsEnabled())
+			button.tooltipFunc(new("Tooltip"):Tooltip())
+			itemsTab:AddDisplayItem()
+			runCallback("OnFrame")
+			local modDB = build.calcsTab.mainEnv.player.modDB
+			local ringId = itemsTab.slots["Ring 1"].selItemId
+			local fromRing = { }
+			for _, entry in ipairs(modDB:Tabulate("BASE", nil, "Life", "Mana")) do
+				if entry.mod.source:find("^Item:" .. ringId .. ":") then
+					fromRing[entry.mod.name] = entry.value
+				end
+			end
+			assert.are.same({ Life = -64, Mana = 32 }, fromRing)
+		end)
+
+		it("doesn't let negative added damage go below zero", function()
+			local function averageDamage(line)
+				newBuild()
+				build.skillsTab:PasteSocketGroup("Cleave 20/0  1")
+				runCallback("OnFrame")
+				build.itemsTab:CreateDisplayItemFromRaw("Rarity: RARE\nY\nRusted Hatchet\nImplicits: 0")
+				build.itemsTab:AddDisplayItem()
+				build.itemsTab:CreateDisplayItemFromRaw("Rarity: RARE\nX\nCoral Ring\nImplicits: 0\n" .. line)
+				build.itemsTab:AddDisplayItem()
+				runCallback("OnFrame")
+				return build.calcsTab.mainOutput.MainHand.AverageHit
+			end
+			local base = averageDamage("+1 to maximum Mana")
+			assert.is_true(base > 0)
+			assert.are.equals(base, averageDamage("Adds -10 to -20 Cold Damage to Attacks"))
+			assert.is_true(averageDamage("Adds -1 to -2 Physical Damage to Attacks") < base)
+		end)
+	end)
 end)

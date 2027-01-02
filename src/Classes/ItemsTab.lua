@@ -17,6 +17,7 @@ local m_modf = math.modf
 
 local buySimilar = require("Classes.CompareBuySimilar")
 local addImplicit = require("Modules.AddImplicitPopup")
+local reflectPopup = require("Modules.ReflectPopup")
 local gemTooltip = require("Classes.GemTooltip")
 
 local itemTypeIcons = { }
@@ -608,6 +609,23 @@ holding Shift will put it in the second.]])
 			self.displayItem.type ~= "Tincture" and self.displayItem.type ~= "Graft" and self.displayItem.type ~= "Viscera" and (self.displayItem.corruptible or ((self.displayItem.type ~= "Flask" and self.displayItem.type ~= "Jewel") and
 			(self.displayItem.rarity == "NORMAL" or self.displayItem.rarity == "MAGIC" or self.displayItem.rarity == "RARE"))) and
 			not self.displayItem.implicitsCannotBeChanged
+	end
+	self.controls.displayItemReflect = new("ButtonControl"):ButtonControl({"TOPLEFT",self.controls.displayItemAddImplicit,"TOPRIGHT",true}, {8, 0, 100, 20}, "Reflect...", function()
+		reflectPopup.OpenPopup(self, self.displayItem)
+	end)
+	self.controls.displayItemReflect.shown = function()
+		return self.displayItem and reflectPopup.IsReflectableType(self.displayItem)
+	end
+	self.controls.displayItemReflect.enabled = function()
+		return self.displayItem and not reflectPopup.GetBlockReason(self.displayItem)
+	end
+	self.controls.displayItemReflect.tooltipFunc = function(tooltip)
+		tooltip:Clear()
+		tooltip:AddLine(16, "^7Use a Reflecting Mist on this item")
+		local blockReason = reflectPopup.GetBlockReason(self.displayItem)
+		if blockReason then
+			tooltip:AddLine(16, colorCodes.NEGATIVE .. blockReason)
+		end
 	end
 
 	-- Section: Influence dropdowns

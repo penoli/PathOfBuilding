@@ -166,7 +166,7 @@
 	<File name="Classes/ItemSetListControl.lua" part="program" sha1="1c4c0ea4fd5105a865ba1677618022cbb485a8c8" />
 	<File name="Classes/ItemSetService.lua" part="program" sha1="321e5891e249fc5e8456ce6882bf83b03f96c383" />
 	<File name="Classes/ItemSlotControl.lua" part="program" sha1="81c630eec68468a45663973480899f4a4f5cd877" />
-	<File name="Classes/ItemsTab.lua" part="program" sha1="0825386dfb424376ebf07df499f0e11964af224e" />
+	<File name="Classes/ItemsTab.lua" part="program" sha1="3da46dd035b7bcb0738d315faf59c4aca26d715b" />
 	<File name="Classes/LabelControl.lua" part="program" sha1="7a8f38d225087ba6941537444b0ea0ec0ac150cd" />
 	<File name="Classes/ListControl.lua" part="program" sha1="5d1a15b84c9d2ac5ed33f3b8c954e8a2ec038987" />
 	<File name="Classes/MinionListControl.lua" part="program" sha1="d63a953e0d3fb0cbbf6a5a98d4a8c33cf153418d" />
@@ -257,7 +257,7 @@
 	<File name="Data/IncursionDropOnly.lua" part="program" sha1="1fa5c24b1bf897e781c54b3ce7a7fcd7d23fd645" />
 	<File name="Data/Minions.lua" part="program" sha1="ee611478dcbfdfeaeb70363b81bd26de5f76d59f" />
 	<File name="Data/Misc.lua" part="program" sha1="ebc374ff410463a88fbd8ac1676f1bfcaeede7d0" />
-	<File name="Data/ModCache.lua" part="program" sha1="fada721ed10c2e8d432ca05287b5cde77f50b6cb" />
+	<File name="Data/ModCache.lua" part="program" sha1="4be88919d42c7407f4fbe5e77d32fc3e807317ea" />
 	<File name="Data/ModCorrupted.lua" part="program" sha1="0087ccefabfcd69970ed590553682ec298ead18a" />
 	<File name="Data/ModDelve.lua" part="program" sha1="75004eb226f0022fae16799028574ade53ece99b" />
 	<File name="Data/ModEldritch.lua" part="program" sha1="9e20d0e4446a9bd5b21c712c32d36155194738f8" />
@@ -411,7 +411,7 @@
 	<File name="Modules/CalcDefence.lua" part="program" sha1="89b48b91a1ba56671363a96b8738c6fe04e7e7af" />
 	<File name="Modules/CalcFormat.lua" part="program" sha1="eacfddab6dc96067db1822b48d906d20d25708dc" />
 	<File name="Modules/CalcMirages.lua" part="program" sha1="779ea9b6d2905c5a08fb6fc781ce4631e8247a70" />
-	<File name="Modules/CalcOffence.lua" part="program" sha1="76a447db5bea403f313a4e30444658f08028c4fe" />
+	<File name="Modules/CalcOffence.lua" part="program" sha1="af9547380c171aa4588e68a54fdbcc1d829225a5" />
 	<File name="Modules/CalcPerform.lua" part="program" sha1="94d4cb7c7aa3f11df44135bea8fbffa026a48958" />
 	<File name="Modules/Calcs.lua" part="program" sha1="827dcf77d65ce8ce5ecc58d712b9b9824ec9b810" />
 	<File name="Modules/CalcSections.lua" part="program" sha1="a79cf6607d6eec5c7c99259debc6ea258797d12f" />
@@ -427,9 +427,9 @@
 	<File name="Modules/DataJewelFileLoader.lua" part="program" sha1="b8ec2fa593a005bbd9d46a858aa122eafd13cf77" />
 	<File name="Modules/DataLegionLookUpTableHelper.lua" part="program" sha1="40ed81537142296d67827de9f25930f2daac8ccf" />
 	<File name="Modules/ItemSlotHelper.lua" part="program" sha1="4b7d441f9ade5d57c413aa1f8f8067b654cfb927" />
-	<File name="Modules/ItemTools.lua" part="program" sha1="754bbbed69c10706aa403446433c3741e21c4556" />
+	<File name="Modules/ItemTools.lua" part="program" sha1="efce8b43dbc53bd705ece4dba426468d2f749ebc" />
 	<File name="Modules/Main.lua" part="program" sha1="b8605facfbc6fa1b65069e4cb08921947b65a46e" />
-	<File name="Modules/ModParser.lua" part="program" sha1="11f40171aa26c1e7ff5e41ce5c807bab02de0901" />
+	<File name="Modules/ModParser.lua" part="program" sha1="07bc1c39334f35e36441e6a87c9626c59da63641" />
 	<File name="Modules/ModTools.lua" part="program" sha1="c987491da4021b5bdc4744b5eec84fb5995284cf" />
 	<File name="Modules/PantheonTools.lua" part="program" sha1="ebe91a7d8f8444a6061acf4758da0e775cc8c314" />
 	<File name="Modules/StatDescriber.lua" part="program" sha1="05f5a888f3d88c63920dde8e46500e102eef7025" />
@@ -1462,4 +1462,5 @@
 	<File name="TreeData/VioletOil.png" part="tree" sha1="1e9e4f0683a5156c27cb7ddafada8bed877e1c25" />
 	<File name="Data/EnchantmentRing.lua" part="program" sha1="3dec02c741e356a3a9cb3353f16e6e12b6348938" />
 	<File name="Data/SynthesisImplicits.lua" part="program" sha1="801c4dd732c204ec4046c3dd2909eac409647de9" />
+	<File name="Modules/ReflectPopup.lua" part="program" sha1="ba55eec5d1cbd1df1aac87c93d36e703ec4d80ab" />
 </PoBVersion>

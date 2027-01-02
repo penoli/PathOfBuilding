@@ -3503,8 +3503,8 @@ local specialModList = {
 	["goreblossom has %+(%d+) maximum blooms?"] = function(num) return { mod("Multiplier:GoreblossomBloom", "BASE", num), mod("Multiplier:GoreblossomMaxBlooms", "BASE", num) } end,
 	["consumes a void charge to trigger level (%d+) (.+) when you fire arrows"] = function(num, _, skill) return triggerExtraSkill(skill, num) end,
 	["consumes a void charge to trigger level (%d+) (.+) when you fire arrows with a non%-triggered skill"] = function(num, _, skill) return triggerExtraSkill(skill, num) end,
-	["your hits treat cold resistance as (%d+)%% higher than actual value"] = function(num) return {
-		mod("ColdPenetration", "BASE", -num, nil, 0, KeywordFlag.Hit),
+	["your hits treat (%a+) resistance as (%d+)%% higher than actual value"] = function(_, type, num) return {
+		mod(firstToUpper(type) .. "Penetration", "BASE", -tonumber(num), nil, 0, KeywordFlag.Hit),
 	} end,
 	-- Conversion
 	["increases and reductions to minion damage also affects? you"] = { flag("MinionDamageAppliesToPlayer") },
@@ -7138,6 +7138,36 @@ local nearbyRewrites = {
 	{ "(applies .- to enemies) within [%d%.]+ metres?", "%1 near it" },
 	{ "(%a+) within [%d%.]+ metres?", "nearby %1" },
 }
+-- Reflected rings and amulets have negative versions of lines that otherwise only have positive values
+local negativeRewrites = {
+	{ "(adds )%-(%d+ to )%-(%d+ %a+ damage)", "%1%2%3" },
+	{ "(damage penetrates )%-(%d)", "%1%2" },
+	{ "(regenerate )%-(%d)", "%1%2" },
+	{ "(totems gain )%-(%d)", "%1+%2" },
+	{ "^lose (%d+ life for each ignited enemy)", "gain %1" },
+}
+
+-- Parse the positive version of a line, and negate the result
+local function parseNegativeLine(line)
+	local lineLower = line:lower()
+	for _, rewrite in ipairs(negativeRewrites) do
+		local positiveLine, matches = lineLower:gsub(rewrite[1], rewrite[2])
+		if matches > 0 then
+			local modList, extra = parseModOrdered(positiveLine)
+			if not modList or not modList[1] or extra then
+				return
+			end
+			for _, mod in ipairs(modList) do
+				if mod.type ~= "BASE" or type(mod.value) ~= "number" then
+					return
+				end
+				mod.value = -mod.value
+			end
+			return modList
+		end
+	end
+end
+
 local cache = { }
 local unsupported = { }
 local count = 0
@@ -7156,6 +7186,12 @@ return {
 				local nearbyModList, nearbyExtra = parseModOrdered(nearbyLine)
 				if nearbyModList and not nearbyExtra then
 					modList, extra = nearbyModList, nil
+				end
+			end
+			if not modList or extra then
+				local negativeModList = parseNegativeLine(line)
+				if negativeModList then
+					modList, extra = negativeModList, nil
 				end
 			end
 			cache[line] = { modList, extra }

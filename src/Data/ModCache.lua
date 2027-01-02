@@ -23109,22 +23109,22 @@ c["Your Hits ignore Enemy Monster Cold Resistances if all Equipped Rings are Cry
 c["Your Hits ignore Enemy Monster Lightning Resistances if all Equipped Rings are Synaptic Rings"]={{[1]={[1]={threshold=2,type="MultiplierThreshold",var="SynapticRingEquipped"},flags=0,keywordFlags=0,name="IgnoreLightningResistance",type="FLAG",value=true}},nil}
 c["Your Hits inflict Decay, dealing 700 Chaos Damage per second for 8 seconds"]={{[1]={flags=0,keywordFlags=0,name="SkillData",type="LIST",value={key="decay",merge="MAX",value=700}}},nil}
 c["Your Hits permanently Intimidate Enemies that are on Full Life"]={{[1]={flags=0,keywordFlags=0,name="EnemyModifier",type="LIST",value={mod={[1]={type="Condition",var="ChampionIntimidate"},flags=0,keywordFlags=0,name="Condition:Intimidated",type="FLAG",value=true}}}},nil}
-c["Your Hits treat Chaos Resistance as 10% higher than actual value"]={nil,"Your Hits treat Chaos Resistance as 10% higher than actual value "}
-c["Your Hits treat Chaos Resistance as 14% higher than actual value"]={nil,"Your Hits treat Chaos Resistance as 14% higher than actual value "}
-c["Your Hits treat Chaos Resistance as 16% higher than actual value"]={nil,"Your Hits treat Chaos Resistance as 16% higher than actual value "}
-c["Your Hits treat Chaos Resistance as 20% higher than actual value"]={nil,"Your Hits treat Chaos Resistance as 20% higher than actual value "}
+c["Your Hits treat Chaos Resistance as 10% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="ChaosPenetration",type="BASE",value=-10}},nil}
+c["Your Hits treat Chaos Resistance as 14% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="ChaosPenetration",type="BASE",value=-14}},nil}
+c["Your Hits treat Chaos Resistance as 16% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="ChaosPenetration",type="BASE",value=-16}},nil}
+c["Your Hits treat Chaos Resistance as 20% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="ChaosPenetration",type="BASE",value=-20}},nil}
 c["Your Hits treat Cold Resistance as 10% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="ColdPenetration",type="BASE",value=-10}},nil}
 c["Your Hits treat Cold Resistance as 14% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="ColdPenetration",type="BASE",value=-14}},nil}
 c["Your Hits treat Cold Resistance as 16% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="ColdPenetration",type="BASE",value=-16}},nil}
 c["Your Hits treat Cold Resistance as 20% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="ColdPenetration",type="BASE",value=-20}},nil}
-c["Your Hits treat Fire Resistance as 10% higher than actual value"]={nil,"Your Hits treat Fire Resistance as 10% higher than actual value "}
-c["Your Hits treat Fire Resistance as 14% higher than actual value"]={nil,"Your Hits treat Fire Resistance as 14% higher than actual value "}
-c["Your Hits treat Fire Resistance as 16% higher than actual value"]={nil,"Your Hits treat Fire Resistance as 16% higher than actual value "}
-c["Your Hits treat Fire Resistance as 20% higher than actual value"]={nil,"Your Hits treat Fire Resistance as 20% higher than actual value "}
-c["Your Hits treat Lightning Resistance as 10% higher than actual value"]={nil,"Your Hits treat Lightning Resistance as 10% higher than actual value "}
-c["Your Hits treat Lightning Resistance as 14% higher than actual value"]={nil,"Your Hits treat Lightning Resistance as 14% higher than actual value "}
-c["Your Hits treat Lightning Resistance as 16% higher than actual value"]={nil,"Your Hits treat Lightning Resistance as 16% higher than actual value "}
-c["Your Hits treat Lightning Resistance as 20% higher than actual value"]={nil,"Your Hits treat Lightning Resistance as 20% higher than actual value "}
+c["Your Hits treat Fire Resistance as 10% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="FirePenetration",type="BASE",value=-10}},nil}
+c["Your Hits treat Fire Resistance as 14% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="FirePenetration",type="BASE",value=-14}},nil}
+c["Your Hits treat Fire Resistance as 16% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="FirePenetration",type="BASE",value=-16}},nil}
+c["Your Hits treat Fire Resistance as 20% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="FirePenetration",type="BASE",value=-20}},nil}
+c["Your Hits treat Lightning Resistance as 10% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="LightningPenetration",type="BASE",value=-10}},nil}
+c["Your Hits treat Lightning Resistance as 14% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="LightningPenetration",type="BASE",value=-14}},nil}
+c["Your Hits treat Lightning Resistance as 16% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="LightningPenetration",type="BASE",value=-16}},nil}
+c["Your Hits treat Lightning Resistance as 20% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="LightningPenetration",type="BASE",value=-20}},nil}
 c["Your Increases and Reductions to Quantity of Items found also apply to Damage"]={nil,"Your Increases and Reductions to Quantity of Items found also apply to Damage "}
 c["Your Lightning Damage can Freeze"]={{[1]={flags=0,keywordFlags=0,name="LightningCanFreeze",type="FLAG",value=true}},nil}
 c["Your Lightning Damage can Freeze but not Shock"]={{[1]={flags=0,keywordFlags=0,name="LightningCanFreeze",type="FLAG",value=true},[2]={flags=0,keywordFlags=0,name="LightningCannotShock",type="FLAG",value=true}},nil}

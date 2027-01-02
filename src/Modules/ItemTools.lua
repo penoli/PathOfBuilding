@@ -428,6 +428,65 @@ function itemLib.isModLineScalable(line, range, valueScalar)
 	return itemLib.applyRange(line, range, valueScalar, 1) ~= itemLib.applyRange(line, range, valueScalar, 2)
 end
 
+-- Scale the line of a modifier and everything that already scales it
+local function scaleModLine(modLine, multiplier)
+	-- Avoids rounding down values like 45 * 1.4, which can end up just below the whole number
+	local scalar = (modLine.valueScalar or 1) * multiplier * (1 + 1e-9)
+	return itemLib.applyRange(modLine.line, modLine.range or main.defaultItemAffixQuality or 1, scalar, modLine.corruptedRange)
+end
+
+-- Whether a Reflecting Mist changes the line, which needs a value that can be scaled
+function itemLib.canReflectModLine(modLine)
+	return not modLine.unscalable and scaleModLine(modLine, 1) ~= scaleModLine(modLine, 1000)
+end
+
+local reflectAntonyms = {
+	["increased"] = "reduced",
+	["reduced"] = "increased",
+	["more"] = "less",
+	["less"] = "more",
+	["faster"] = "slower",
+	["slower"] = "faster",
+}
+
+local function listNumbers(line)
+	local numbers = { }
+	for number in line:gmatch("%d+%.?%d*") do
+		t_insert(numbers, number)
+	end
+	return numbers
+end
+
+-- Get the line of a modifier after using a Reflecting Mist on the item
+---@param modLine table
+---@param multiplier number
+---@param negate boolean? negate the values that are scaled
+---@return string
+function itemLib.reflectModLine(modLine, multiplier, negate)
+	local line = scaleModLine(modLine, multiplier)
+	if not negate then
+		return line
+	end
+	local baseNumbers = listNumbers(scaleModLine(modLine, 1))
+	local scaledNumbers = listNumbers(scaleModLine(modLine, 1000))
+	local index = 0
+	line = line:gsub("([%+%-]?)(%d+%.?%d*)(%%? ?)(%a*)", function(sign, number, separator, word)
+		index = index + 1
+		if baseNumbers[index] == scaledNumbers[index] then
+			return
+		end
+		if separator == "% " and reflectAntonyms[word] then
+			return sign .. number .. separator .. reflectAntonyms[word]
+		end
+		return (sign == "-" and "+" or "-") .. number .. separator .. word
+	end)
+	-- The game has other wordings for these when they are negative
+	return (line:gsub("Gain %-([%d%.]+ )", "Lose %1")
+		:gsub("Lose %-([%d%.]+ )", "Gain %1")
+		:gsub("^Damage Penetrates %-(%d+%%) (%a+) Resistance$", "Your Hits treat %2 Resistance as %1 higher than actual value")
+		:gsub("^Your Hits treat (%a+) Resistance as %-(%d+%%) higher than actual value$", "Damage Penetrates %2 %1 Resistance"))
+end
+
 function itemLib.formatModLine(modLine, dbMode)
 	local shouldApplyRange = not dbMode and (modLine.range or modLine.corruptedRange)
 	local line = shouldApplyRange and itemLib.applyRange(modLine.line, modLine.range or main.defaultItemAffixQuality,
