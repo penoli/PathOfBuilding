@@ -9,8 +9,9 @@ local s_format = string.format
 
 local M = {
 	-- One multiplier is rolled for the whole item
-	minMultiplier = 1.3,
-	maxMultiplier = 1.6,
+	multipliers = { min = 1.3, max = 1.6, step = 0.01, format = "%.2fx" },
+	-- Before 3.29.0
+	legacyMultipliers = { min = 1.5, max = 2.1, step = 0.025, format = "%.3fx" },
 }
 
 ---@param item Item
@@ -88,12 +89,14 @@ end
 ---@param displayItem Item
 function M.OpenPopup(itemsTab, displayItem)
 	local controls = { }
-	local multiplier = (M.minMultiplier + M.maxMultiplier) / 2
+	local multipliers = M.multipliers
+	local multiplier
 	local negated = { }
 	local lineIndexes = M.GetReflectableLines(displayItem)
 
 	local function setMultiplier(val)
-		multiplier = round(M.minMultiplier + (M.maxMultiplier - M.minMultiplier) * val, 2)
+		local steps = round((multipliers.max - multipliers.min) * val / multipliers.step)
+		multiplier = round(multipliers.min + steps * multipliers.step, 3)
 	end
 	local function setNegated(index, state)
 		-- The lines of one modifier are always negated together
@@ -107,11 +110,13 @@ function M.OpenPopup(itemsTab, displayItem)
 	end
 
 	controls.multiplierLabel = new("LabelControl"):LabelControl({ "TOPLEFT", nil, "TOPLEFT" }, { 10, 22, 0, 16 }, function()
-		return s_format("^7Multiplier: %.2fx", multiplier)
+		return "^7Multiplier: " .. s_format(multipliers.format, multiplier)
 	end)
 	controls.multiplier = new("SliderControl"):SliderControl({ "TOPLEFT", nil, "TOPLEFT" }, { 140, 20, 200, 20 }, setMultiplier)
 	controls.multiplier.val = 0.5
-	controls.multiplier.tooltipText = s_format("A Reflecting Mist rolls one multiplier from %.1fx to %.1fx for all explicit modifiers", M.minMultiplier, M.maxMultiplier)
+	controls.multiplier.tooltipText = function()
+		return s_format("A Reflecting Mist rolls one multiplier from %.1fx to %.1fx for all explicit modifiers", multipliers.min, multipliers.max)
+	end
 	setMultiplier(0.5)
 	controls.swap = new("ButtonControl"):ButtonControl({ "TOPLEFT", nil, "TOPLEFT" }, { 350, 20, 150, 20 }, "Show Other Half", function()
 		for row, index in ipairs(lineIndexes) do
@@ -119,6 +124,10 @@ function M.OpenPopup(itemsTab, displayItem)
 			controls["negative" .. row].state = negated[index]
 		end
 	end)
+	controls.legacy = new("CheckBoxControl"):CheckBoxControl({ "TOPLEFT", nil, "TOPLEFT" }, { 600, 20, 20 }, "^7Legacy:", function(state)
+		multipliers = state and M.legacyMultipliers or M.multipliers
+		setMultiplier(controls.multiplier.val)
+	end, s_format("Use the multipliers from before 3.29.0, which were %.1fx to %.1fx", M.legacyMultipliers.min, M.legacyMultipliers.max), false)
 	controls.swap.tooltipText = "Modifiers that are negative on one half are positive on the other"
 	controls.negativeLabel = new("LabelControl"):LabelControl({ "TOPLEFT", nil, "TOPLEFT" }, { 10, 48, 0, 14 }, "^7Tick the modifiers that are negative:")
 	for row, index in ipairs(lineIndexes) do

@@ -1462,5 +1462,5 @@
 	<File name="TreeData/VioletOil.png" part="tree" sha1="1e9e4f0683a5156c27cb7ddafada8bed877e1c25" />
 	<File name="Data/EnchantmentRing.lua" part="program" sha1="3dec02c741e356a3a9cb3353f16e6e12b6348938" />
 	<File name="Data/SynthesisImplicits.lua" part="program" sha1="801c4dd732c204ec4046c3dd2909eac409647de9" />
-	<File name="Modules/ReflectPopup.lua" part="program" sha1="ba55eec5d1cbd1df1aac87c93d36e703ec4d80ab" />
+	<File name="Modules/ReflectPopup.lua" part="program" sha1="bfcfab3f4da5ae01324f46c98ac990735a9e9102" />
 </PoBVersion>
