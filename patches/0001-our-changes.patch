@@ -1,9 +1,9 @@
 diff --git a/spec/System/TestPatchedPoB_spec.lua b/spec/System/TestPatchedPoB_spec.lua
 new file mode 100644
-index 0000000..dfeb543
+index 0000000..e784bc5
 --- /dev/null
 +++ b/spec/System/TestPatchedPoB_spec.lua
-@@ -0,0 +1,632 @@
+@@ -0,0 +1,784 @@
 +-- Tests for the changes this patched version makes to Path of Building
 +describe("TestPatchedPoB", function()
 +	local itemsTab
@@ -635,6 +635,158 @@ index 0000000..dfeb543
 +			end
 +		end
 +	end)
++
++	describe("Reflecting Mist", function()
++		local reflect = require("Modules.ReflectPopup")
++
++		local function newItem(raw)
++			return new("Item"):Item(raw)
++		end
++		local function lines(item)
++			local list = { }
++			for _, modLine in ipairs(item.explicitModLines) do
++				table.insert(list, modLine.line)
++				assert.is_nil(modLine.extra, modLine.line)
++			end
++			return list
++		end
++
++		local ring = "Rarity: RARE\nX\nTwo-Stone Ring (Fire/Cold)\nImplicits: 1\n{range:0.5}+(12-16)% to Fire and Cold Resistances\n"
++			.. "+45 to maximum Life\nAdds 3 to 10 Cold Damage to Attacks\n10% increased Cast Speed\n-7 to Total Mana Cost of Skills\nGain 3 Life per Enemy Hit with Attacks\nRegenerate 10 Life per second\nDamage Penetrates 6% Fire Resistance"
++
++		it("scales the modifiers, and negates the chosen ones", function()
++			local half = reflect.ReflectItem(newItem(ring), 1.4, { })
++			assert.are.same({ "+63 to maximum Life", "Adds 4 to 14 Cold Damage to Attacks", "14% increased Cast Speed", "-9 to Total Mana Cost of Skills", "Gain 4 Life per Enemy Hit with Attacks", "Regenerate 14 Life per second", "Damage Penetrates 8% Fire Resistance" }, lines(half))
++			assert.is_true(half.mirrored)
++			assert.are.equals("+14% to Fire and Cold Resistances", (itemLib.formatModLine(half.implicitModLines[1]):gsub("%^%x+", ""):gsub("%^x%x%x%x%x%x%x", "")))
++
++			local other = reflect.ReflectItem(newItem(ring), 1.4, { true, true, true, true, true, true, true })
++			assert.are.same({ "-63 to maximum Life", "Adds -4 to -14 Cold Damage to Attacks", "14% reduced Cast Speed", "+9 to Total Mana Cost of Skills", "Lose 4 Life per Enemy Hit with Attacks", "Regenerate -14 Life per second", "Your Hits treat Fire Resistance as 8% higher than actual value" }, lines(other))
++			-- both halves have the same modifiers with opposite values
++			for i, modLine in ipairs(half.explicitModLines) do
++				assert.are.equals(#modLine.modList, #other.explicitModLines[i].modList)
++				for j, mod in ipairs(modLine.modList) do
++					local otherMod = other.explicitModLines[i].modList[j]
++					assert.are.equals(mod.name, otherMod.name)
++					assert.are.equals(mod.type, otherMod.type)
++					assert.are.equals(mod.flags, otherMod.flags)
++					-- the wording for negative penetration says that it's only for hits
++					assert.are.equals(mod.name == "FirePenetration" and KeywordFlag.Hit or mod.keywordFlags, otherMod.keywordFlags)
++					assert.are.equals(-mod.value, otherMod.value)
++				end
++			end
++			-- and are kept when the build is saved
++			assert.are.same(lines(other), lines(newItem(other:BuildRaw())))
++		end)
++
++		it("reads negative modifiers", function()
++			for line, expected in pairs({
++				["Adds -10 to -20 Fire Damage"] = { FireMin = -10, FireMax = -20 },
++				["While a Unique Enemy is in your Presence, Damage Penetrates -12% Lightning Resistance"] = { LightningPenetration = -12 },
++				["Damage Penetrates -6% Elemental Resistances"] = { ElementalPenetration = -6 },
++				["Your Hits treat Chaos Resistance as 10% higher than actual value"] = { ChaosPenetration = -10 },
++				["Regenerate -3.6 Mana per second"] = { ManaRegen = -3.6 },
++				["Lose 12 Life for each Ignited Enemy hit with Attacks"] = { LifeOnHit = -12 },
++			}) do
++				local modList, extra = modLib.parseMod(line)
++				local values = { }
++				for _, mod in ipairs(modList or { }) do
++					values[mod.name] = mod.value
++				end
++				assert.is_nil(extra, line)
++				assert.are.same(expected, values)
++			end
++		end)
++
++		it("keeps the values of items made from affixes, with a catalyst", function()
++			local item = newItem("Rarity: RARE\nX\nOnyx Amulet\nCrafted: true\nPrefix: {range:0.5}IncreasedLife5\nPrefix: None\nPrefix: None\nSuffix: {range:0.5}FireResist4\nSuffix: None\nSuffix: None\nCatalyst: Fertile\nCatalystQuality: 20\nImplicits: 1\n{range:0.5}+(10-16) to all Attributes")
++			item:Craft()
++			local life, fire = unpack(item.explicitModLines)
++			local lifeValue, fireValue = tonumber(life.line:match("%d+")), tonumber(fire.line:match("%d+"))
++			assert.are.equals(1.2, life.valueScalar)
++			local half = reflect.ReflectItem(item, 1.5, { [2] = true })
++			assert.is_falsy(half.crafted)
++			assert.are.same({ "+" .. math.floor(lifeValue * 1.8 + 1e-6) .. " to maximum Life", "-" .. math.floor(fireValue * 1.5) .. "% to Fire Resistance" }, lines(half))
++			assert.are.equals(math.floor(lifeValue * 1.8 + 1e-6), half.explicitModLines[1].modList[1].value)
++			assert.are.same(lines(half), lines(newItem(half:BuildRaw())))
++		end)
++
++		it("leaves modifiers without values alone", function()
++			local item = newItem("Rarity: RARE\nX\nCoral Ring\nImplicits: 0\n+30 to maximum Life\nYou can apply an additional Curse")
++			assert.are.same({ 1 }, reflect.GetReflectableLines(item))
++			assert.are.equals("You can apply an additional Curse", reflect.ReflectItem(item, 1.5, { true, true }).explicitModLines[2].line)
++		end)
++
++		it("is only possible for some items", function()
++			local function reason(extra)
++				return reflect.GetBlockReason(newItem("Rarity: RARE\nX\nCoral Ring\n" .. extra))
++			end
++			assert.is_nil(reason("Implicits: 0\n+30 to maximum Life"))
++			assert.is_nil(reason("Implicits: 0\n{fractured}+30 to maximum Life\nFractured Item"))
++			assert.is_truthy(reason("Implicits: 0\n+30 to maximum Life\nMirrored"):find("Mirrored", 1, true))
++			assert.is_truthy(reason("Implicits: 0\n+30 to maximum Life\nCorrupted"):find("Corrupted", 1, true))
++			assert.is_truthy(reason("Implicits: 0\n+30 to maximum Life\nSynthesised Item"):find("Synthesised", 1, true))
++			assert.is_truthy(reason("Shaper Item\nImplicits: 0\n+30 to maximum Life"):find("Influenced", 1, true))
++			assert.is_truthy(reason("Implicits: 0"):find("no modifiers", 1, true))
++			assert.is_false(reflect.IsReflectableType(newItem("Rarity: MAGIC\nCoral Ring")))
++			assert.is_false(reflect.IsReflectableType(newItem("Rarity: RARE\nX\nLeather Belt")))
++		end)
++
++		it("works from the popup", function()
++			newBuild()
++			itemsTab = build.itemsTab
++			itemsTab:CreateDisplayItemFromRaw("Rarity: RARE\nX\nCoral Ring\nImplicits: 0\n+40 to maximum Life\n+20 to maximum Mana")
++			local button = itemsTab.controls.displayItemReflect
++			assert.is_truthy(button:IsShown())
++			assert.is_truthy(button:IsEnabled())
++			local popupCount = #main.popups
++			button.onClick()
++			local controls = main.popups[1].controls
++			controls.multiplier.changeFunc(1)
++			controls.negative2.changeFunc(true)
++			assert.is_truthy(controls.line1.label():find("+64 to maximum Life", 1, true))
++			assert.is_truthy(controls.line2.label():find("-32 to maximum Mana", 1, true))
++			controls.swap.onClick()
++			assert.is_true(controls.negative1.state)
++			assert.is_false(controls.negative2.state)
++			controls.save.tooltipFunc(new("Tooltip"):Tooltip())
++			controls.save.onClick()
++			assert.are.equals(popupCount, #main.popups)
++			assert.are.same({ "-64 to maximum Life", "+32 to maximum Mana" }, lines(itemsTab.displayItem))
++			assert.is_truthy(button:IsShown())
++			assert.is_falsy(button:IsEnabled())
++			button.tooltipFunc(new("Tooltip"):Tooltip())
++			itemsTab:AddDisplayItem()
++			runCallback("OnFrame")
++			local modDB = build.calcsTab.mainEnv.player.modDB
++			local ringId = itemsTab.slots["Ring 1"].selItemId
++			local fromRing = { }
++			for _, entry in ipairs(modDB:Tabulate("BASE", nil, "Life", "Mana")) do
++				if entry.mod.source:find("^Item:" .. ringId .. ":") then
++					fromRing[entry.mod.name] = entry.value
++				end
++			end
++			assert.are.same({ Life = -64, Mana = 32 }, fromRing)
++		end)
++
++		it("doesn't let negative added damage go below zero", function()
++			local function averageDamage(line)
++				newBuild()
++				build.skillsTab:PasteSocketGroup("Cleave 20/0  1")
++				runCallback("OnFrame")
++				build.itemsTab:CreateDisplayItemFromRaw("Rarity: RARE\nY\nRusted Hatchet\nImplicits: 0")
++				build.itemsTab:AddDisplayItem()
++				build.itemsTab:CreateDisplayItemFromRaw("Rarity: RARE\nX\nCoral Ring\nImplicits: 0\n" .. line)
++				build.itemsTab:AddDisplayItem()
++				runCallback("OnFrame")
++				return build.calcsTab.mainOutput.MainHand.AverageHit
++			end
++			local base = averageDamage("+1 to maximum Mana")
++			assert.is_true(base > 0)
++			assert.are.equals(base, averageDamage("Adds -10 to -20 Cold Damage to Attacks"))
++			assert.is_true(averageDamage("Adds -1 to -2 Physical Damage to Attacks") < base)
++		end)
++	end)
 +end)
 diff --git a/src/Classes/GemSelectControl.lua b/src/Classes/GemSelectControl.lua
 index 314ab86..fe9bb9b 100644
@@ -1019,10 +1171,42 @@ index aff11b7..d79f9a1 100644
  end
  
 diff --git a/src/Classes/ItemsTab.lua b/src/Classes/ItemsTab.lua
-index 4c40b33..fd91877 100644
+index 4c40b33..3c91f5f 100644
 --- a/src/Classes/ItemsTab.lua
 +++ b/src/Classes/ItemsTab.lua
-@@ -694,6 +694,7 @@ holding Shift will put it in the second.]])
+@@ -17,6 +17,7 @@ local m_modf = math.modf
+ 
+ local buySimilar = require("Classes.CompareBuySimilar")
+ local addImplicit = require("Modules.AddImplicitPopup")
++local reflectPopup = require("Modules.ReflectPopup")
+ local gemTooltip = require("Classes.GemTooltip")
+ 
+ local itemTypeIcons = { }
+@@ -609,6 +610,23 @@ holding Shift will put it in the second.]])
+ 			(self.displayItem.rarity == "NORMAL" or self.displayItem.rarity == "MAGIC" or self.displayItem.rarity == "RARE"))) and
+ 			not self.displayItem.implicitsCannotBeChanged
+ 	end
++	self.controls.displayItemReflect = new("ButtonControl"):ButtonControl({"TOPLEFT",self.controls.displayItemAddImplicit,"TOPRIGHT",true}, {8, 0, 100, 20}, "Reflect...", function()
++		reflectPopup.OpenPopup(self, self.displayItem)
++	end)
++	self.controls.displayItemReflect.shown = function()
++		return self.displayItem and reflectPopup.IsReflectableType(self.displayItem)
++	end
++	self.controls.displayItemReflect.enabled = function()
++		return self.displayItem and not reflectPopup.GetBlockReason(self.displayItem)
++	end
++	self.controls.displayItemReflect.tooltipFunc = function(tooltip)
++		tooltip:Clear()
++		tooltip:AddLine(16, "^7Use a Reflecting Mist on this item")
++		local blockReason = reflectPopup.GetBlockReason(self.displayItem)
++		if blockReason then
++			tooltip:AddLine(16, colorCodes.NEGATIVE .. blockReason)
++		end
++	end
+ 
+ 	-- Section: Influence dropdowns
+ 	local influenceDisplayList = { "Influence" }
+@@ -694,6 +712,7 @@ holding Shift will put it in the second.]])
  		{"Catalyst","Abrasive (Attack)","Accelerating (Speed)","Dextral (Suffix)","Fertile (Life & Mana)","Imbued (Caster)","Intrinsic (Attribute)","Noxious (Physical & Chaos Damage)",
  		 "Prismatic (Resistance)","Sinistral (Prefix)","Tempering (Defense)","Turbulent (Elemental)","Unstable (Critical)"},
  		function(index, value)
@@ -1030,7 +1214,7 @@ index 4c40b33..fd91877 100644
  			self.displayItem.catalyst = index - 1
  			if index > 1 then
  				if not self.displayItem.catalystQuality then
-@@ -704,33 +705,28 @@ holding Shift will put it in the second.]])
+@@ -704,33 +723,28 @@ holding Shift will put it in the second.]])
  				self.displayItem.catalystQuality = nil
  				self.controls.displayItemCatalystQualityEdit:SetText(0)
  			end
@@ -1073,7 +1257,7 @@ index 4c40b33..fd91877 100644
  	end
  
  	-- Section: Cluster Jewel
-@@ -1023,7 +1019,8 @@ holding Shift will put it in the second.]])
+@@ -1023,7 +1037,8 @@ holding Shift will put it in the second.]])
  	-- Section: Custom modifiers
  	-- if either Custom or Crucible mod buttons are shown, create the control for the list of mods
  	self.controls.displayItemSectionCustom = new("Control"):Control({"TOPLEFT",self.controls.displayItemSectionAffix,"BOTTOMLEFT",true}, {0, 0, 0, function()
@@ -1083,7 +1267,7 @@ index 4c40b33..fd91877 100644
  	end})
  	self.controls.displayItemSectionCustom.shown = function()
  		return self.displayItem ~= nil
-@@ -2040,6 +2037,7 @@ function ItemsTabClass:CopyAnointsAndEldritchImplicits(newItem, copyEldritchImpl
+@@ -2040,6 +2055,7 @@ function ItemsTabClass:CopyAnointsAndEldritchImplicits(newItem, copyEldritchImpl
  		local currentItem = self.activeItemSet[newItemType].selItemId and self.items[self.activeItemSet[newItemType].selItemId]
  		-- if you don't have an equipped item that matches the type of the newItem, no need to do anything
  		if currentItem then
@@ -1091,7 +1275,7 @@ index 4c40b33..fd91877 100644
  			-- if the new item is anointable and does not have an anoint and your current respective item does, apply that anoint to the new item
  			if isAnointable(newItem) and (#newItem.enchantModLines == 0 or overwrite) and self.activeItemSet[newItemType].selItemId > 0 then
  				local currentAnoint = currentItem.enchantModLines
-@@ -2070,7 +2068,7 @@ function ItemsTabClass:CopyAnointsAndEldritchImplicits(newItem, copyEldritchImpl
+@@ -2070,7 +2086,7 @@ function ItemsTabClass:CopyAnointsAndEldritchImplicits(newItem, copyEldritchImpl
  				newItem.enchantModLines = currentItem.enchantModLines
  			end
  
@@ -1100,7 +1284,7 @@ index 4c40b33..fd91877 100644
  		end
  	end
  end
-@@ -2422,7 +2420,8 @@ function ItemsTabClass:UpdateAffixControl(control, item, affixType, outputTable,
+@@ -2422,7 +2438,8 @@ function ItemsTabClass:UpdateAffixControl(control, item, affixType, outputTable,
  		if not lastSeries or not tableDeepEquals(lastSeries.statOrder, mod.statOrder) then
  			local modString = table.concat(mod, "/")
  			lastSeries = {
@@ -1110,7 +1294,7 @@ index 4c40b33..fd91877 100644
  				modList = {},
  				haveRange = modString:match("%(%-?[%d%.]+%-%-?[%d%.]+%)"),
  				statOrder = mod.statOrder,
-@@ -2565,6 +2564,45 @@ end
+@@ -2565,6 +2582,45 @@ end
  function ItemsTabClass:UpdateCustomControls()
  	local item = self.displayItem
  	local i = 1
@@ -1156,7 +1340,7 @@ index 4c40b33..fd91877 100644
  	local modLines = copyTable(item.explicitModLines)
  	if item.crucibleModLines and #item.crucibleModLines > 0 then
  		for _, line in ipairs(item.crucibleModLines) do
-@@ -2574,33 +2612,16 @@ function ItemsTabClass:UpdateCustomControls()
+@@ -2574,33 +2630,16 @@ function ItemsTabClass:UpdateCustomControls()
  	if item.rareLikeUnique or item.rarity == "MAGIC" or item.rarity == "RARE" or (item.crucibleModLines and #item.crucibleModLines > 0) then
  		for index, modLine in ipairs(modLines) do
  			if modLine.custom or modLine.crafted or modLine.crucible then
@@ -1198,7 +1382,7 @@ index 4c40b33..fd91877 100644
  			end
  		end
  	end
-@@ -2651,7 +2672,7 @@ function ItemsTabClass:AddModComparisonTooltip(tooltip, mod, replaceImplicits)
+@@ -2651,7 +2690,7 @@ function ItemsTabClass:AddModComparisonTooltip(tooltip, mod, replaceImplicits)
  		t_insert(targetLines, modLine)
  	end
  
@@ -1207,7 +1391,7 @@ index 4c40b33..fd91877 100644
  
  	local calcFunc = self.build.calcsTab:GetMiscCalculator()
  	local outputBase = calcFunc({ repSlotName = slotName, repItem = self.displayItem })
-@@ -2688,11 +2709,19 @@ function ItemsTabClass:GetComparisonSlotNameForItem(item, activeOnly)
+@@ -2688,11 +2727,19 @@ function ItemsTabClass:GetComparisonSlotNameForItem(item, activeOnly)
  		return equippedSlot.slotName
  	end
  	if item.type == "Jewel" then
@@ -1229,7 +1413,7 @@ index 4c40b33..fd91877 100644
  	end
  	local slotName = item:GetPrimarySlot()
  	if activeOnly and self.activeItemSet.useSecondWeaponSet and (slotName == "Weapon 1" or slotName == "Weapon 2") then
-@@ -2975,7 +3004,8 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
+@@ -2975,7 +3022,8 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
  		wipeTable(enchantmentList)
  		local list = haveSkills and enchantments[skillList[controls.skill and controls.skill.selIndex or 1]] or enchantments
  		for _, enchantment in ipairs(list[enchantmentSourceList[controls.enchantmentSource and controls.enchantmentSource.selIndex or 1].name]) do
@@ -1239,7 +1423,7 @@ index 4c40b33..fd91877 100644
  		end
  		setDefaultSortOrder()
  	end
-@@ -3011,7 +3041,7 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
+@@ -3011,7 +3059,7 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
  				t_insert(item.enchantModLines, self.enchantSlot, { crafted = true, line = line })
  			end
  		end
@@ -1248,7 +1432,7 @@ index 4c40b33..fd91877 100644
  		return item
  	end
  	local function getSortValue(entry, stat, calcFunc, slotName, useFullDPS)
-@@ -3034,7 +3064,7 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
+@@ -3034,7 +3082,7 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
  			end
  			t_insert(item.enchantModLines, self.enchantSlot, { crafted = true, line = line })
  		end
@@ -1257,7 +1441,7 @@ index 4c40b33..fd91877 100644
  		local output = calcFunc({ repSlotName = slotName, repItem = item }, useFullDPS)
  		local value = data.powerStatList.GetFromOutput(output, sortStats[stat])
  		entry.sortValues[stat] = value
-@@ -3116,7 +3146,20 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
+@@ -3116,7 +3164,20 @@ function ItemsTabClass:EnchantDisplayItem(enchantSlot)
  	controls.enchantment = new("DropDownControl"):DropDownControl({"TOPLEFT",nil,"TOPLEFT"}, {100, 70, 495, 18}, enchantmentList)
  	controls.enchantment.tooltipFunc = function(tooltip, mode, index)
  		tooltip:Clear()
@@ -1279,7 +1463,7 @@ index 4c40b33..fd91877 100644
  	end
  	controls.save = new("ButtonControl"):ButtonControl(nil, {-88, 100, 80, 20}, "Enchant", function()
  		self:SetDisplayItem(enchantItem())
-@@ -3312,7 +3355,21 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3312,7 +3373,21 @@ function ItemsTabClass:CorruptDisplayItem()
  		-- Glimpse of Chaos can transform into another helmet while retaining its special implicits.
  		table.insert(sourceList, isGlimpse and 1 or #sourceList + 1, "Glimpse of Chaos")
  	end
@@ -1301,7 +1485,7 @@ index 4c40b33..fd91877 100644
  	-- the amount of controls created
  	local maxImplicitNum = 5
  	local function buildImplicitList(modType)
-@@ -3328,7 +3385,7 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3328,7 +3403,7 @@ function ItemsTabClass:CorruptDisplayItem()
  				end
  			end
  		else
@@ -1310,7 +1494,7 @@ index 4c40b33..fd91877 100644
  				if mod.type == modType and self.displayItem:GetModSpawnWeight(mod) > 0 then
  					t_insert(implicitList[modType], { mod = mod })
  				end
-@@ -3380,7 +3437,7 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3380,7 +3455,7 @@ function ItemsTabClass:CorruptDisplayItem()
  			for _, entry in ipairs(implicitList[modType]) do
  				local mod = entry.mod
  				if not selectedGroups[mod.group] or selectedGroups[mod.group].idx == i then
@@ -1319,7 +1503,7 @@ index 4c40b33..fd91877 100644
  				end
  			end
  		end
-@@ -3403,7 +3460,9 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3403,7 +3478,9 @@ function ItemsTabClass:CorruptDisplayItem()
  		wipeTable(targetLines)
  		for _, modLine in ipairs(mod) do
  			modLine = (currentModType == "ScourgeUpside" and "{scourge}" or "") .. modLine
@@ -1330,7 +1514,7 @@ index 4c40b33..fd91877 100644
  				t_insert(targetLines, { line = "{tags:" .. table.concat(mod.modTags, ",") .. "}" .. modLine })
  			else
  				t_insert(targetLines, { line = modLine })
-@@ -3486,7 +3545,9 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3486,7 +3563,9 @@ function ItemsTabClass:CorruptDisplayItem()
  					local mod = control.list[control.selIndex].mod
  					for _, modLine in ipairs(mod) do
  						modLine = (currentModType == "ScourgeUpside" and "{scourge}" or "") .. modLine
@@ -1341,7 +1525,7 @@ index 4c40b33..fd91877 100644
  							t_insert(newImplicit, { line = "{tags:" .. table.concat(mod.modTags, ",") .. "}" .. modLine })
  						else
  							t_insert(newImplicit, { line = modLine })
-@@ -3560,7 +3621,7 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3560,7 +3639,7 @@ function ItemsTabClass:CorruptDisplayItem()
  	end
  	controls.implicits = new("ButtonControl"):ButtonControl({ "TOPLEFT", nil, "TOPLEFT" }, { 5, 5, 80, 20 }, "Implicits",
  		function()
@@ -1350,7 +1534,7 @@ index 4c40b33..fd91877 100644
  			local canChangeImplicits = currentModType ~= "Corrupted" or not self.displayItem.implicitsCannotBeChanged
  			setImplicitControlsShown(implicitNum, canChangeImplicits)
  			for _, i in ipairs(shownExplicits) do
-@@ -3615,8 +3676,8 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3615,8 +3694,8 @@ function ItemsTabClass:CorruptDisplayItem()
  			else
  				buildImplicitList(value)
  				currentModType = value
@@ -1361,7 +1545,7 @@ index 4c40b33..fd91877 100644
  			end
  			if controls.sort then
  				applySort(controls.sort.list[controls.sort.selIndex].stat)
-@@ -3644,6 +3705,9 @@ function ItemsTabClass:CorruptDisplayItem()
+@@ -3644,6 +3723,9 @@ function ItemsTabClass:CorruptDisplayItem()
  				for _, line in ipairs(value.mod) do
  					tooltip:AddLine(16, "^7" .. line)
  				end
@@ -1371,7 +1555,7 @@ index 4c40b33..fd91877 100644
  				self:AddModComparisonTooltip(tooltip, value.mod, true)
  			end
  		end
-@@ -3798,7 +3862,7 @@ function ItemsTabClass:AddCustomModifierToDisplayItem()
+@@ -3798,7 +3880,7 @@ function ItemsTabClass:AddCustomModifierToDisplayItem()
  			for i, craft in ipairs(self.build.data.masterMods) do
  				if craft.types[self.displayItem.type] and not excludeGroups[craft.group] then
  					t_insert(modList, {
@@ -1380,7 +1564,7 @@ index 4c40b33..fd91877 100644
  						mod = craft,
  						type = "crafted",
  						affixType = craft.type,
-@@ -3819,7 +3883,7 @@ function ItemsTabClass:AddCustomModifierToDisplayItem()
+@@ -3819,7 +3901,7 @@ function ItemsTabClass:AddCustomModifierToDisplayItem()
  				local mod = self.displayItem.affixes[modId]
  				if mod then
  					t_insert(modList, {
@@ -1389,7 +1573,7 @@ index 4c40b33..fd91877 100644
  						mod = mod,
  						type = "custom",
  						essence = essence,
-@@ -4090,7 +4154,8 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+@@ -4090,7 +4172,8 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
  			end)
  		end
  	end
@@ -1399,7 +1583,7 @@ index 4c40b33..fd91877 100644
  		local item = new("Item"):Item(self.displayItem:BuildRaw())
  		item.id = self.displayItem.id
  		item.crucibleModLines = { }
-@@ -4101,6 +4166,9 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+@@ -4101,6 +4184,9 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
  			modList[4][controls.modSelectNode4.selIndex],
  			modList[5][controls.modSelectNode5.selIndex],
  		}
@@ -1409,7 +1593,7 @@ index 4c40b33..fd91877 100644
  		for _, nodeMod in ipairs(listMod) do
  			if nodeMod ~= "None" then
  				for index, line in ipairs(nodeMod.mod) do
-@@ -4108,7 +4176,7 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+@@ -4108,7 +4194,7 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
  				end
  			end
  		end
@@ -1418,7 +1602,7 @@ index 4c40b33..fd91877 100644
  		return item
  	end
  	-- set up name map to know what modLines the item has as we build the mods out
-@@ -4116,6 +4184,71 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+@@ -4116,6 +4202,71 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
  		itemModMap[mod.line] = true
  	end
  	buildCrucibleMods()
@@ -1490,7 +1674,7 @@ index 4c40b33..fd91877 100644
  	local y = 45
  	for i = 1,5 do
  		controls["modSelectNode"..i.."Label"] = new("LabelControl"):LabelControl({"TOPRIGHT",nil,"TOPLEFT"}, {95, y, 0, 16}, "^7Node "..i..":")
-@@ -4126,11 +4259,55 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
+@@ -4126,11 +4277,55 @@ function ItemsTabClass:AddCrucibleModifierToDisplayItem()
  				for _, line in ipairs(value.mod) do
  					tooltip:AddLine(16, "^7"..checkLineForAllocates(line, self.build.spec.nodes))
  				end
@@ -1547,7 +1731,7 @@ index 4c40b33..fd91877 100644
  	-- populate dropdowns with item mods
  	for nodeId, defaultOrder in pairs(nodeSelections) do
  		for index, mod in pairs(modList[nodeId]) do
-@@ -4410,11 +4587,12 @@ function ItemsTabClass:AddItemTooltip(tooltip, item, slot, dbMode, maxWidth)
+@@ -4410,11 +4605,12 @@ function ItemsTabClass:AddItemTooltip(tooltip, item, slot, dbMode, maxWidth)
  	end
  	self:SetTooltipHeaderInfluence(tooltip, item)
  	-- Item name
@@ -1825,6 +2009,45 @@ index 0000000..fb3d57d
 +	{ "Your Lightning Storm Towers create Storms centred on Enemies", oils = { "Indigo", "Silver" } },
 +	{ "Your Towers deal 10% increased Damage per Type of Tower Active", oils = { "Indigo", "Golden" } },
 +}
+diff --git a/src/Data/ModCache.lua b/src/Data/ModCache.lua
+index 94ce600..009b52f 100755
+--- a/src/Data/ModCache.lua
++++ b/src/Data/ModCache.lua
+@@ -23109,22 +23109,22 @@ c["Your Hits ignore Enemy Monster Cold Resistances if all Equipped Rings are Cry
+ c["Your Hits ignore Enemy Monster Lightning Resistances if all Equipped Rings are Synaptic Rings"]={{[1]={[1]={threshold=2,type="MultiplierThreshold",var="SynapticRingEquipped"},flags=0,keywordFlags=0,name="IgnoreLightningResistance",type="FLAG",value=true}},nil}
+ c["Your Hits inflict Decay, dealing 700 Chaos Damage per second for 8 seconds"]={{[1]={flags=0,keywordFlags=0,name="SkillData",type="LIST",value={key="decay",merge="MAX",value=700}}},nil}
+ c["Your Hits permanently Intimidate Enemies that are on Full Life"]={{[1]={flags=0,keywordFlags=0,name="EnemyModifier",type="LIST",value={mod={[1]={type="Condition",var="ChampionIntimidate"},flags=0,keywordFlags=0,name="Condition:Intimidated",type="FLAG",value=true}}}},nil}
+-c["Your Hits treat Chaos Resistance as 10% higher than actual value"]={nil,"Your Hits treat Chaos Resistance as 10% higher than actual value "}
+-c["Your Hits treat Chaos Resistance as 14% higher than actual value"]={nil,"Your Hits treat Chaos Resistance as 14% higher than actual value "}
+-c["Your Hits treat Chaos Resistance as 16% higher than actual value"]={nil,"Your Hits treat Chaos Resistance as 16% higher than actual value "}
+-c["Your Hits treat Chaos Resistance as 20% higher than actual value"]={nil,"Your Hits treat Chaos Resistance as 20% higher than actual value "}
++c["Your Hits treat Chaos Resistance as 10% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="ChaosPenetration",type="BASE",value=-10}},nil}
++c["Your Hits treat Chaos Resistance as 14% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="ChaosPenetration",type="BASE",value=-14}},nil}
++c["Your Hits treat Chaos Resistance as 16% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="ChaosPenetration",type="BASE",value=-16}},nil}
++c["Your Hits treat Chaos Resistance as 20% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="ChaosPenetration",type="BASE",value=-20}},nil}
+ c["Your Hits treat Cold Resistance as 10% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="ColdPenetration",type="BASE",value=-10}},nil}
+ c["Your Hits treat Cold Resistance as 14% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="ColdPenetration",type="BASE",value=-14}},nil}
+ c["Your Hits treat Cold Resistance as 16% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="ColdPenetration",type="BASE",value=-16}},nil}
+ c["Your Hits treat Cold Resistance as 20% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="ColdPenetration",type="BASE",value=-20}},nil}
+-c["Your Hits treat Fire Resistance as 10% higher than actual value"]={nil,"Your Hits treat Fire Resistance as 10% higher than actual value "}
+-c["Your Hits treat Fire Resistance as 14% higher than actual value"]={nil,"Your Hits treat Fire Resistance as 14% higher than actual value "}
+-c["Your Hits treat Fire Resistance as 16% higher than actual value"]={nil,"Your Hits treat Fire Resistance as 16% higher than actual value "}
+-c["Your Hits treat Fire Resistance as 20% higher than actual value"]={nil,"Your Hits treat Fire Resistance as 20% higher than actual value "}
+-c["Your Hits treat Lightning Resistance as 10% higher than actual value"]={nil,"Your Hits treat Lightning Resistance as 10% higher than actual value "}
+-c["Your Hits treat Lightning Resistance as 14% higher than actual value"]={nil,"Your Hits treat Lightning Resistance as 14% higher than actual value "}
+-c["Your Hits treat Lightning Resistance as 16% higher than actual value"]={nil,"Your Hits treat Lightning Resistance as 16% higher than actual value "}
+-c["Your Hits treat Lightning Resistance as 20% higher than actual value"]={nil,"Your Hits treat Lightning Resistance as 20% higher than actual value "}
++c["Your Hits treat Fire Resistance as 10% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="FirePenetration",type="BASE",value=-10}},nil}
++c["Your Hits treat Fire Resistance as 14% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="FirePenetration",type="BASE",value=-14}},nil}
++c["Your Hits treat Fire Resistance as 16% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="FirePenetration",type="BASE",value=-16}},nil}
++c["Your Hits treat Fire Resistance as 20% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="FirePenetration",type="BASE",value=-20}},nil}
++c["Your Hits treat Lightning Resistance as 10% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="LightningPenetration",type="BASE",value=-10}},nil}
++c["Your Hits treat Lightning Resistance as 14% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="LightningPenetration",type="BASE",value=-14}},nil}
++c["Your Hits treat Lightning Resistance as 16% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="LightningPenetration",type="BASE",value=-16}},nil}
++c["Your Hits treat Lightning Resistance as 20% higher than actual value"]={{[1]={flags=0,keywordFlags=262144,name="LightningPenetration",type="BASE",value=-20}},nil}
+ c["Your Increases and Reductions to Quantity of Items found also apply to Damage"]={nil,"Your Increases and Reductions to Quantity of Items found also apply to Damage "}
+ c["Your Lightning Damage can Freeze"]={{[1]={flags=0,keywordFlags=0,name="LightningCanFreeze",type="FLAG",value=true}},nil}
+ c["Your Lightning Damage can Freeze but not Shock"]={{[1]={flags=0,keywordFlags=0,name="LightningCanFreeze",type="FLAG",value=true},[2]={flags=0,keywordFlags=0,name="LightningCannotShock",type="FLAG",value=true}},nil}
 diff --git a/src/Data/SynthesisImplicits.lua b/src/Data/SynthesisImplicits.lua
 new file mode 100644
 index 0000000..71bcaa5
@@ -3544,6 +3767,22 @@ index b324c47..a028345 100644
  		popupHeight = popupHeight - 20
  	end
  	main:OpenPopup(710, popupHeight, "Add Implicit to Item", controls, "save", sourceList[controls.source.selIndex].sourceId == "CUSTOM" and "custom")
+diff --git a/src/Modules/CalcOffence.lua b/src/Modules/CalcOffence.lua
+index fa2291f..8088c45 100644
+--- a/src/Modules/CalcOffence.lua
++++ b/src/Modules/CalcOffence.lua
+@@ -3394,8 +3394,9 @@ function calcs.offence(env, actor, activeSkill)
+ 			local addedMin = skillModList:Sum("BASE", cfg, damageTypeMin) + enemyDB:Sum("BASE", cfg, "Self"..damageTypeMin)
+ 			local addedMax = skillModList:Sum("BASE", cfg, damageTypeMax) + enemyDB:Sum("BASE", cfg, "Self"..damageTypeMax)
+ 			local addedMult = calcLib.mod(skillModList, cfg, "Added"..damageType.."Damage", "AddedDamage")
+-			local baseMin = ((source[damageTypeMin] or 0) + (source[damageType.."BonusMin"] or 0)) * baseMultiplier + addedMin * damageEffectiveness * addedMult
+-			local baseMax = ((source[damageTypeMax] or 0) + (source[damageType.."BonusMax"] or 0)) * baseMultiplier + addedMax * damageEffectiveness * addedMult
++			-- Negative added damage can't take away more than there is
++			local baseMin = m_max(((source[damageTypeMin] or 0) + (source[damageType.."BonusMin"] or 0)) * baseMultiplier + addedMin * damageEffectiveness * addedMult, 0)
++			local baseMax = m_max(((source[damageTypeMax] or 0) + (source[damageType.."BonusMax"] or 0)) * baseMultiplier + addedMax * damageEffectiveness * addedMult, 0)
+ 			output[damageTypeMin.."Base"] = baseMin
+ 			output[damageTypeMax.."Base"] = baseMax
+ 			if breakdown then
 diff --git a/src/Modules/CalcSetup.lua b/src/Modules/CalcSetup.lua
 index e6535b0..86afaa2 100644
 --- a/src/Modules/CalcSetup.lua
@@ -3747,6 +3986,76 @@ index d3aa27f..0615272 100644
  		if base.implicit then
  			t_insert(searchTerms, base.implicit)
  		end
+diff --git a/src/Modules/ItemTools.lua b/src/Modules/ItemTools.lua
+index d6acf45..008588c 100644
+--- a/src/Modules/ItemTools.lua
++++ b/src/Modules/ItemTools.lua
+@@ -428,6 +428,65 @@ function itemLib.isModLineScalable(line, range, valueScalar)
+ 	return itemLib.applyRange(line, range, valueScalar, 1) ~= itemLib.applyRange(line, range, valueScalar, 2)
+ end
+ 
++-- Scale the line of a modifier and everything that already scales it
++local function scaleModLine(modLine, multiplier)
++	-- Avoids rounding down values like 45 * 1.4, which can end up just below the whole number
++	local scalar = (modLine.valueScalar or 1) * multiplier * (1 + 1e-9)
++	return itemLib.applyRange(modLine.line, modLine.range or main.defaultItemAffixQuality or 1, scalar, modLine.corruptedRange)
++end
++
++-- Whether a Reflecting Mist changes the line, which needs a value that can be scaled
++function itemLib.canReflectModLine(modLine)
++	return not modLine.unscalable and scaleModLine(modLine, 1) ~= scaleModLine(modLine, 1000)
++end
++
++local reflectAntonyms = {
++	["increased"] = "reduced",
++	["reduced"] = "increased",
++	["more"] = "less",
++	["less"] = "more",
++	["faster"] = "slower",
++	["slower"] = "faster",
++}
++
++local function listNumbers(line)
++	local numbers = { }
++	for number in line:gmatch("%d+%.?%d*") do
++		t_insert(numbers, number)
++	end
++	return numbers
++end
++
++-- Get the line of a modifier after using a Reflecting Mist on the item
++---@param modLine table
++---@param multiplier number
++---@param negate boolean? negate the values that are scaled
++---@return string
++function itemLib.reflectModLine(modLine, multiplier, negate)
++	local line = scaleModLine(modLine, multiplier)
++	if not negate then
++		return line
++	end
++	local baseNumbers = listNumbers(scaleModLine(modLine, 1))
++	local scaledNumbers = listNumbers(scaleModLine(modLine, 1000))
++	local index = 0
++	line = line:gsub("([%+%-]?)(%d+%.?%d*)(%%? ?)(%a*)", function(sign, number, separator, word)
++		index = index + 1
++		if baseNumbers[index] == scaledNumbers[index] then
++			return
++		end
++		if separator == "% " and reflectAntonyms[word] then
++			return sign .. number .. separator .. reflectAntonyms[word]
++		end
++		return (sign == "-" and "+" or "-") .. number .. separator .. word
++	end)
++	-- The game has other wordings for these when they are negative
++	return (line:gsub("Gain %-([%d%.]+ )", "Lose %1")
++		:gsub("Lose %-([%d%.]+ )", "Gain %1")
++		:gsub("^Damage Penetrates %-(%d+%%) (%a+) Resistance$", "Your Hits treat %2 Resistance as %1 higher than actual value")
++		:gsub("^Your Hits treat (%a+) Resistance as %-(%d+%%) higher than actual value$", "Damage Penetrates %2 %1 Resistance"))
++end
++
+ function itemLib.formatModLine(modLine, dbMode)
+ 	local shouldApplyRange = not dbMode and (modLine.range or modLine.corruptedRange)
+ 	local line = shouldApplyRange and itemLib.applyRange(modLine.line, modLine.range or main.defaultItemAffixQuality,
 diff --git a/src/Modules/Main.lua b/src/Modules/Main.lua
 index 91e220c..633d58b 100644
 --- a/src/Modules/Main.lua
@@ -3788,3 +4097,224 @@ index 91e220c..633d58b 100644
  	controls.forum = new("LabelControl"):LabelControl(nil, {0, 36, 0, 18}, "^7Based on Openarl's Path of Building")
  	controls.github = new("ButtonControl"):ButtonControl(nil, {0, 62, 438, 18}, "^7GitHub page: ^x4040FFhttps://github.com/PathOfBuildingCommunity/PathOfBuilding", function(control)
  		OpenURL("https://github.com/PathOfBuildingCommunity/PathOfBuilding")
+diff --git a/src/Modules/ModParser.lua b/src/Modules/ModParser.lua
+index a7f29d2..336325a 100644
+--- a/src/Modules/ModParser.lua
++++ b/src/Modules/ModParser.lua
+@@ -3503,8 +3503,8 @@ local specialModList = {
+ 	["goreblossom has %+(%d+) maximum blooms?"] = function(num) return { mod("Multiplier:GoreblossomBloom", "BASE", num), mod("Multiplier:GoreblossomMaxBlooms", "BASE", num) } end,
+ 	["consumes a void charge to trigger level (%d+) (.+) when you fire arrows"] = function(num, _, skill) return triggerExtraSkill(skill, num) end,
+ 	["consumes a void charge to trigger level (%d+) (.+) when you fire arrows with a non%-triggered skill"] = function(num, _, skill) return triggerExtraSkill(skill, num) end,
+-	["your hits treat cold resistance as (%d+)%% higher than actual value"] = function(num) return {
+-		mod("ColdPenetration", "BASE", -num, nil, 0, KeywordFlag.Hit),
++	["your hits treat (%a+) resistance as (%d+)%% higher than actual value"] = function(_, type, num) return {
++		mod(firstToUpper(type) .. "Penetration", "BASE", -tonumber(num), nil, 0, KeywordFlag.Hit),
+ 	} end,
+ 	-- Conversion
+ 	["increases and reductions to minion damage also affects? you"] = { flag("MinionDamageAppliesToPlayer") },
+@@ -7138,6 +7138,36 @@ local nearbyRewrites = {
+ 	{ "(applies .- to enemies) within [%d%.]+ metres?", "%1 near it" },
+ 	{ "(%a+) within [%d%.]+ metres?", "nearby %1" },
+ }
++-- Reflected rings and amulets have negative versions of lines that otherwise only have positive values
++local negativeRewrites = {
++	{ "(adds )%-(%d+ to )%-(%d+ %a+ damage)", "%1%2%3" },
++	{ "(damage penetrates )%-(%d)", "%1%2" },
++	{ "(regenerate )%-(%d)", "%1%2" },
++	{ "(totems gain )%-(%d)", "%1+%2" },
++	{ "^lose (%d+ life for each ignited enemy)", "gain %1" },
++}
++
++-- Parse the positive version of a line, and negate the result
++local function parseNegativeLine(line)
++	local lineLower = line:lower()
++	for _, rewrite in ipairs(negativeRewrites) do
++		local positiveLine, matches = lineLower:gsub(rewrite[1], rewrite[2])
++		if matches > 0 then
++			local modList, extra = parseModOrdered(positiveLine)
++			if not modList or not modList[1] or extra then
++				return
++			end
++			for _, mod in ipairs(modList) do
++				if mod.type ~= "BASE" or type(mod.value) ~= "number" then
++					return
++				end
++				mod.value = -mod.value
++			end
++			return modList
++		end
++	end
++end
++
+ local cache = { }
+ local unsupported = { }
+ local count = 0
+@@ -7158,6 +7188,12 @@ return {
+ 					modList, extra = nearbyModList, nil
+ 				end
+ 			end
++			if not modList or extra then
++				local negativeModList = parseNegativeLine(line)
++				if negativeModList then
++					modList, extra = negativeModList, nil
++				end
++			end
+ 			cache[line] = { modList, extra }
+ 			if foo and not isComb and not cache[line][1] then
+ 				local form = line:gsub("[%+%-]?%d+%.?%d*", "{num}")
+diff --git a/src/Modules/ReflectPopup.lua b/src/Modules/ReflectPopup.lua
+new file mode 100644
+index 0000000..b69717d
+--- /dev/null
++++ b/src/Modules/ReflectPopup.lua
+@@ -0,0 +1,150 @@
++-- Path of Building
++--
++-- Module: Reflect Popup
++-- Popup for using a Reflecting Mist on a rare ring or amulet.
++--
++local ipairs = ipairs
++local t_insert = table.insert
++local s_format = string.format
++
++local M = {
++	-- One multiplier is rolled for the whole item
++	minMultiplier = 1.3,
++	maxMultiplier = 1.6,
++}
++
++---@param item Item
++---@return boolean
++function M.IsReflectableType(item)
++	return item.rarity == "RARE" and (item.type == "Ring" or item.type == "Amulet")
++end
++
++-- Returns the explicit lines that a Reflecting Mist changes, as indexes into item.explicitModLines
++---@param item Item
++---@return number[]
++function M.GetReflectableLines(item)
++	local indexes = { }
++	for i, modLine in ipairs(item.explicitModLines) do
++		if not modLine.disabled and itemLib.canReflectModLine(modLine) then
++			t_insert(indexes, i)
++		end
++	end
++	return indexes
++end
++
++-- Returns why the item can't be reflected, or nil if it can
++---@param item Item
++---@return string?
++function M.GetBlockReason(item)
++	if item.mirrored then
++		return "Mirrored items can't be reflected"
++	elseif item.corrupted then
++		return "Corrupted items can't be reflected"
++	elseif item.synthesised then
++		return "Synthesised items can't be reflected"
++	elseif item.veiled then
++		return "Veiled items can't be reflected"
++	end
++	for _, influence in ipairs(itemLib.influenceInfo.default) do
++		if item[influence.key] then
++			return "Influenced items can't be reflected"
++		end
++	end
++	if not M.GetReflectableLines(item)[1] then
++		return "This item has no modifiers with values to reflect"
++	end
++end
++
++-- Returns one half of the reflected item
++---@param sourceItem Item
++---@param multiplier number
++---@param negated table<number, boolean> indexes into explicitModLines of the modifiers that are negative
++---@return Item
++function M.ReflectItem(sourceItem, multiplier, negated)
++	local item = new("Item"):Item(sourceItem:BuildRaw())
++	item.id = sourceItem.id
++	local canReflect = { }
++	for _, i in ipairs(M.GetReflectableLines(item)) do
++		canReflect[i] = true
++	end
++	for i, modLine in ipairs(item.explicitModLines) do
++		-- The new values include catalysts and modifier magnitudes, and a mirrored item can't be changed
++		-- anymore, so nothing else may scale them
++		modLine.line = canReflect[i] and itemLib.reflectModLine(modLine, multiplier, negated[i])
++			or itemLib.reflectModLine(modLine, 1)
++		modLine.range = nil
++		modLine.corruptedRange = nil
++		modLine.unscalable = true
++	end
++	-- The affixes would otherwise replace the reflected lines
++	item.crafted = false
++	item.mirrored = true
++	item:BuildAndParseRaw()
++	return item
++end
++
++-- Opens the popup for reflecting the item
++---@param itemsTab ItemsTab
++---@param displayItem Item
++function M.OpenPopup(itemsTab, displayItem)
++	local controls = { }
++	local multiplier = (M.minMultiplier + M.maxMultiplier) / 2
++	local negated = { }
++	local lineIndexes = M.GetReflectableLines(displayItem)
++
++	local function setMultiplier(val)
++		multiplier = round(M.minMultiplier + (M.maxMultiplier - M.minMultiplier) * val, 2)
++	end
++	local function setNegated(index, state)
++		-- The lines of one modifier are always negated together
++		local modGroup = displayItem.explicitModLines[index].modGroup
++		for row, otherIndex in ipairs(lineIndexes) do
++			if otherIndex == index or modGroup and displayItem.explicitModLines[otherIndex].modGroup == modGroup then
++				negated[otherIndex] = state
++				controls["negative" .. row].state = state
++			end
++		end
++	end
++
++	controls.multiplierLabel = new("LabelControl"):LabelControl({ "TOPLEFT", nil, "TOPLEFT" }, { 10, 22, 0, 16 }, function()
++		return s_format("^7Multiplier: %.2fx", multiplier)
++	end)
++	controls.multiplier = new("SliderControl"):SliderControl({ "TOPLEFT", nil, "TOPLEFT" }, { 140, 20, 200, 20 }, setMultiplier)
++	controls.multiplier.val = 0.5
++	controls.multiplier.tooltipText = s_format("A Reflecting Mist rolls one multiplier from %.1fx to %.1fx for all explicit modifiers", M.minMultiplier, M.maxMultiplier)
++	setMultiplier(0.5)
++	controls.swap = new("ButtonControl"):ButtonControl({ "TOPLEFT", nil, "TOPLEFT" }, { 350, 20, 150, 20 }, "Show Other Half", function()
++		for row, index in ipairs(lineIndexes) do
++			negated[index] = not negated[index]
++			controls["negative" .. row].state = negated[index]
++		end
++	end)
++	controls.swap.tooltipText = "Modifiers that are negative on one half are positive on the other"
++	controls.negativeLabel = new("LabelControl"):LabelControl({ "TOPLEFT", nil, "TOPLEFT" }, { 10, 48, 0, 14 }, "^7Tick the modifiers that are negative:")
++	for row, index in ipairs(lineIndexes) do
++		local modLine = displayItem.explicitModLines[index]
++		negated[index] = false
++		local checkBox = new("CheckBoxControl"):CheckBoxControl({ "TOPLEFT", nil, "TOPLEFT" }, { 10, 46 + row * 22, 18 }, nil, function(state)
++			setNegated(index, state)
++		end, nil, false)
++		controls["negative" .. row] = checkBox
++		controls["line" .. row] = new("LabelControl"):LabelControl({ "LEFT", checkBox, "RIGHT" }, { 6, 0, 0, 16 }, function()
++			local line = itemLib.reflectModLine(modLine, multiplier, negated[index])
++			return (negated[index] and colorCodes.NEGATIVE or colorCodes.MAGIC) .. line:gsub("\n", " ")
++		end)
++	end
++	controls.save = new("ButtonControl"):ButtonControl({ "BOTTOMRIGHT", nil, "BOTTOM" }, { -4, -8, 80, 20 }, "Reflect", function()
++		itemsTab:SetDisplayItem(M.ReflectItem(displayItem, multiplier, negated))
++		main:ClosePopup()
++	end)
++	controls.save.tooltipFunc = function(tooltip)
++		tooltip:Clear()
++		itemsTab:AddItemTooltip(tooltip, M.ReflectItem(displayItem, multiplier, negated))
++	end
++	controls.close = new("ButtonControl"):ButtonControl({ "BOTTOMLEFT", nil, "BOTTOM" }, { 4, -8, 80, 20 }, "Cancel", function()
++		main:ClosePopup()
++	end)
++	main:OpenPopup(640, 106 + #lineIndexes * 22, "Use Reflecting Mist", controls, "save")
++end
++
++return M
